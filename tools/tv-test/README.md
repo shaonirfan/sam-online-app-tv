@@ -51,6 +51,7 @@ The script doesn't press keys blindly. It opens each screen through the app's te
 |---|---|---|
 | Home (cold start) | app launch | time to first row (WARN if > 30 s), at least 7/9 rows loaded |
 | Movie page | `title:imdb250:0` | no "089." rank prefix, file size in MB/GB |
+| Re-open title | `title:imdb250:0` again | comes from the saved copy (v1.1.0 cache-first), with load time |
 | Series page | `title:series:0` | opens as a series, seasons and episodes listed |
 | Categories | `category:series`, then OK | grid opens, first group opens |
 | Search | `search:friends`, `search:fri` | *Friends* (TV) is the first result; "fri" has suggestions |

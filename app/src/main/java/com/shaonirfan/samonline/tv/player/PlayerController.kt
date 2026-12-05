@@ -139,12 +139,7 @@ class PlayerController(
     init {
         player.addListener(listener)
         player.setPlaybackSpeed(speed)
-        val subsOn = container.settings.settings.value.subtitlesByDefault
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subsOn)
-            .setPreferredTextLanguages("en", "und")
-            .setSelectUndeterminedTextLanguage(true)
-            .build()
+        player.trackSelectionParameters = preferredTracks(player.trackSelectionParameters)
         tickerJob = scope.launch {
             var sinceSave = 0
             while (isActive) {
@@ -159,6 +154,26 @@ class PlayerController(
                 delay(500)
             }
         }
+    }
+
+    /**
+     * Applies Settings → Audio / Subtitle language: the preferred audio language wins when the
+     * file has it (otherwise the file's default plays), and subtitles in the preferred language
+     * are switched on (unlabelled ones too for English, since most side-loaded .srt are English).
+     */
+    private fun preferredTracks(base: androidx.media3.common.TrackSelectionParameters): androidx.media3.common.TrackSelectionParameters {
+        val s = container.settings.settings.value
+        val b = base.buildUpon()
+        if (s.audioLanguage.isNotBlank()) b.setPreferredAudioLanguages(s.audioLanguage)
+        if (s.subtitleLanguage.isBlank()) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguages(s.subtitleLanguage)
+                .setSelectUndeterminedTextLanguage(s.subtitleLanguage == "en")
+        }
+        TestLog.mark("track_prefs", "audio" to s.audioLanguage.ifBlank { "default" }, "subtitles" to s.subtitleLanguage.ifBlank { "off" })
+        return b.build()
     }
 
     fun start() {

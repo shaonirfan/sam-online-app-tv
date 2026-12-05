@@ -43,6 +43,7 @@ fun MyListScreen(nav: NavController) {
         items = saved.map { MediaItem(it.title, it.url, it.poster, it.subtitle) },
         focus = focus,
         onClick = { nav.openItem(it) },
+        onPlay = com.shaonirfan.samonline.tv.ui.components.rememberQuickPlay(nav),
     )
     FocusRestoreEffect(focus)
 }

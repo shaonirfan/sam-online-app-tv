@@ -91,7 +91,11 @@ fun FolderScreen(nav: NavController, url: String, title: String, posterHint: Str
             LoadingState("Opening ${NameCleaner.displayTitle(title)}…")
         }
         is FolderUiState.Error -> ErrorState(s.message, onRetry = vm::load, retryFocus = focus.initialRequester)
-        is FolderUiState.Grid -> BrowseGrid(NameCleaner.decode(title), s.items, focus, onClick = { nav.openItem(it) })
+        is FolderUiState.Grid -> BrowseGrid(
+            NameCleaner.decode(title), s.items, focus,
+            onClick = { nav.openItem(it) },
+            onPlay = com.shaonirfan.samonline.tv.ui.components.rememberQuickPlay(nav),
+        )
         is FolderUiState.Details -> DetailsContent(nav, vm, s, focus)
     }
     FocusRestoreEffect(focus, ready = state !is FolderUiState.Loading)
@@ -105,6 +109,7 @@ fun BrowseGrid(
     focus: FocusMemory,
     onClick: (MediaItem) -> Unit,
     columns: Int = 5,
+    onPlay: ((MediaItem) -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -132,6 +137,7 @@ fun BrowseGrid(
                         PosterCard(
                             item = item,
                             onClick = { onClick(item) },
+                            onPlay = onPlay,
                             modifier = Modifier
                                 .rememberFocus(focus, item.url)
                                 .then(if (index == 0) Modifier.initialFocus(focus) else Modifier),

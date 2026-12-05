@@ -78,6 +78,7 @@ fun HomeScreen(nav: NavController) {
     val focus = rememberFocusMemory("home")
     val listState = rememberLazyListState()
     var backdrop by remember { mutableStateOf<String?>(null) }
+    val quickPlay = com.shaonirfan.samonline.tv.ui.components.rememberQuickPlay(nav)
 
     fun playItem(item: MediaItem) {
         scope.launch {
@@ -156,7 +157,7 @@ fun HomeScreen(nav: NavController) {
                     item(key = "mylist") {
                         ContentRow(
                             title = "My List", rowKey = "mylist", items = myList, focusMemory = focus,
-                            onFocused = { backdrop = it.poster }, onClick = { nav.openItem(it) },
+                            onFocused = { backdrop = it.poster }, onClick = { nav.openItem(it) }, onPlay = quickPlay,
                         )
                     }
                 }
@@ -170,6 +171,7 @@ fun HomeScreen(nav: NavController) {
                             focusMemory = focus,
                             onFocused = { backdrop = it.poster },
                             onClick = { nav.openItem(it) },
+                            onPlay = quickPlay,
                             firstItemModifier = if (state.hero.isEmpty() && continueWatching.isEmpty() &&
                                 row == state.rows.firstOrNull { it.items.isNotEmpty() }
                             ) Modifier.initialFocus(focus) else Modifier,

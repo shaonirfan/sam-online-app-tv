@@ -2,6 +2,7 @@ package com.shaonirfan.samonline.tv
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -18,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.shaonirfan.samonline.tv.data.remote.Servers
+import com.shaonirfan.samonline.tv.data.update.UpdateState
 import com.shaonirfan.samonline.tv.ui.navigation.Routes
 import com.shaonirfan.samonline.tv.ui.navigation.openItem
 import com.shaonirfan.samonline.tv.ui.navigation.play
@@ -65,6 +69,14 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(SamColors.Background)) {
                         SamNavHost(nav)
                     }
+                }
+            }
+            // One-time notice when a newer release is found.
+            val update by container.updates.state.collectAsState()
+            LaunchedEffect(update) {
+                val u = update
+                if (u is UpdateState.Available && container.updates.shouldNotify(u.info)) {
+                    Toast.makeText(this@MainActivity, "Update v${u.info.version} available: Settings → App update", Toast.LENGTH_LONG).show()
                 }
             }
             val target = openRequest.value

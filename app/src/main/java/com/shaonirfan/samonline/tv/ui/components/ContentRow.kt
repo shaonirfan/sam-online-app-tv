@@ -32,6 +32,7 @@ fun ContentRow(
     progressFor: (MediaItem) -> Float? = { null },
     onFocused: (MediaItem) -> Unit = {},
     firstItemModifier: Modifier = Modifier,
+    onPlay: ((MediaItem) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         SectionTitle(title)
@@ -49,6 +50,7 @@ fun ContentRow(
                     onClick = { onClick(item) },
                     progress = progressFor(item),
                     onFocused = onFocused,
+                    onPlay = onPlay,
                     modifier = Modifier
                         .rememberFocus(focusMemory, key)
                         .then(if (index == 0) firstItemModifier else Modifier),

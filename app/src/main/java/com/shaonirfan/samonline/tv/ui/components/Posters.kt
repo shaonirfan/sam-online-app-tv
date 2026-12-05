@@ -22,6 +22,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -39,6 +44,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.launch
+import com.shaonirfan.samonline.tv.ui.navigation.openItem
+import com.shaonirfan.samonline.tv.ui.navigation.play
 import com.shaonirfan.samonline.tv.AppContainer
 import com.shaonirfan.samonline.tv.data.model.MediaItem
 import com.shaonirfan.samonline.tv.ui.theme.Dimens
@@ -55,6 +63,26 @@ fun rememberPoster(url: String, initial: String?): String? {
         if (poster == null) poster = container.catalog.posterFor(url)
     }
     return poster
+}
+
+/**
+ * Quick Play for posters: resolves the title (resume point / first episode) and starts the
+ * player; falls back to opening the title page if nothing can be played directly.
+ */
+@Composable
+fun rememberQuickPlay(nav: androidx.navigation.NavController): (MediaItem) -> Unit {
+    val container = LocalAppContainer.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return remember(nav) {
+        { item: MediaItem ->
+            scope.launch {
+                container.playback.resolve(item)
+                    .onSuccess { nav.play(it.queue, it.index, it.positionMs) }
+                    .onFailure { nav.openItem(item) }
+            }
+            Unit
+        }
+    }
 }
 
 @Composable
@@ -115,6 +143,8 @@ fun PosterCard(
     showTitle: Boolean = true,
     caption: String? = null,
     onFocused: (MediaItem) -> Unit = {},
+    /** Quick Play: the remote's ▶ / ⏯ key on this poster plays (or resumes) it directly. */
+    onPlay: ((MediaItem) -> Unit)? = null,
 ) {
     val poster = rememberPoster(item.url, item.poster)
     var focused by remember { mutableStateOf(false) }
@@ -127,6 +157,12 @@ fun PosterCard(
                 .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused(item.copy(poster = poster))
+                }
+                .onPreviewKeyEvent { e ->
+                    val play = e.key == Key.MediaPlay || e.key == Key.MediaPlayPause
+                    if (onPlay != null && play && e.type == KeyEventType.KeyDown) {
+                        onPlay(item.copy(poster = poster)); true
+                    } else false
                 },
             shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
             scale = CardDefaults.scale(focusedScale = Dimens.FocusScale),

@@ -28,6 +28,14 @@ Jetpack Compose for TV. It is a 10-foot, D-pad-only rebuild of [BeeGear](https:/
   for that video. "Subtitle sync" moves it ±0.5 to 2 s. Log in under Settings → Subtitles account for
   20 downloads a day (5 without). Needs the `OPENSUBTITLES_API_KEY` repository secret at build time,
   and normal internet on the TV.
+- **Instant, offline-capable browsing**: every folder listing the app or the search crawl fetches
+  is saved on the device. Grids, series pages and seasons open from the saved copy at once and
+  refresh in the background; if the servers are unreachable, saved folders stay browsable.
+- **Preferred languages**: Settings → Audio language / Subtitle language are applied automatically
+  on play.
+- **In-app updates**: the app checks this repo's latest GitHub release (every 6 h). Settings → App
+  update downloads it and installs it over the current version (the user confirms).
+- **Quick Play**: the remote's ▶ / ⏯ key on a focused poster plays or resumes it directly.
 - **Downloads**: BeeGear's single-active queue with HTTP Range resume and auto-resume after
   connection drops. Files are saved to `Movies/SAM Online TV`.
 - **Saved on the device**: watch positions, Continue Watching, My List, the search index, folder→poster

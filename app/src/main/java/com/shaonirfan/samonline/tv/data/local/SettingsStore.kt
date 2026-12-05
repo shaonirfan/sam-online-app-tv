@@ -8,9 +8,31 @@ import kotlinx.coroutines.flow.asStateFlow
 data class AppSettings(
     val autoplayNext: Boolean = true,
     val subtitlesByDefault: Boolean = true,
+    /** ISO 639-1 code of the preferred audio language, "" = the file's default track. */
+    val audioLanguage: String = "",
+    /** ISO 639-1 code of the preferred subtitle language, "" = subtitles off. */
+    val subtitleLanguage: String = "en",
     val downloadsEnabled: Boolean = true,
     val heroAutoRotate: Boolean = true,
 )
+
+/** Choices offered in Settings (code to name); "" is "file default" for audio and "off" for subtitles. */
+object LanguageChoices {
+    val audio = listOf(
+        "" to "File default", "en" to "English", "hi" to "Hindi", "bn" to "Bangla", "ja" to "Japanese",
+        "ko" to "Korean", "ta" to "Tamil", "te" to "Telugu", "zh" to "Chinese", "es" to "Spanish",
+    )
+    val subtitles = listOf(
+        "" to "Off", "en" to "English", "bn" to "Bangla", "hi" to "Hindi", "ar" to "Arabic", "es" to "Spanish",
+    )
+
+    fun next(list: List<Pair<String, String>>, current: String): String {
+        val i = list.indexOfFirst { it.first == current }
+        return list[(i + 1).mod(list.size)].first
+    }
+
+    fun name(list: List<Pair<String, String>>, code: String) = list.firstOrNull { it.first == code }?.second ?: code
+}
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("sam_settings", Context.MODE_PRIVATE)
@@ -19,6 +41,10 @@ class SettingsStore(context: Context) {
         AppSettings(
             autoplayNext = prefs.getBoolean("autoplay_next", true),
             subtitlesByDefault = prefs.getBoolean("subs_default", true),
+            audioLanguage = prefs.getString("audio_lang", "").orEmpty(),
+            // Older versions only had "subtitles on/off": on -> English.
+            subtitleLanguage = prefs.getString("subs_lang", null)
+                ?: if (prefs.getBoolean("subs_default", true)) "en" else "",
             downloadsEnabled = prefs.getBoolean("downloads_enabled", true),
             heroAutoRotate = prefs.getBoolean("hero_rotate", true),
         )
@@ -31,6 +57,8 @@ class SettingsStore(context: Context) {
         prefs.edit()
             .putBoolean("autoplay_next", next.autoplayNext)
             .putBoolean("subs_default", next.subtitlesByDefault)
+            .putString("audio_lang", next.audioLanguage)
+            .putString("subs_lang", next.subtitleLanguage)
             .putBoolean("downloads_enabled", next.downloadsEnabled)
             .putBoolean("hero_rotate", next.heroAutoRotate)
             .apply()

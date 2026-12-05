@@ -191,10 +191,14 @@ class CatalogRepository(
     // ------------------------------------------------------------------ folders
 
     /** Decides whether a folder is a browse grid, a movie or a series, and returns its content. */
-    suspend fun loadFolder(url: String, fallbackTitle: String, posterHint: String?): Result<FolderContent> =
+    /**
+     * [cacheOnly] builds the screen from saved listings only (instant, no network); the
+     * normal call fetches fresh listings, falling back to the saved ones when offline.
+     */
+    suspend fun loadFolder(url: String, fallbackTitle: String, posterHint: String?, cacheOnly: Boolean = false): Result<FolderContent> =
         withContext(Dispatchers.IO) {
             val folder = DirectoryScraper.folderUrl(url)
-            val entries = DirectoryScraper.list(folder).getOrElse { return@withContext Result.failure(it) }
+            val entries = DirectoryScraper.list(folder, cacheOnly = cacheOnly).getOrElse { return@withContext Result.failure(it) }
             val category = Servers.categoryFor(folder)
             val videos = entries.filter { it.isVideo }
             val folders = entries.filter { it.isFolder }
@@ -205,7 +209,7 @@ class CatalogRepository(
             if (videos.isEmpty() && seasons.isEmpty() && category?.isSeries == true && folders.size in 1..40 &&
                 !isGroupFolder
             ) {
-                val peek = DirectoryScraper.list(folders.first().url, 10_000).getOrNull().orEmpty()
+                val peek = DirectoryScraper.list(folders.first().url, 10_000, cacheOnly = cacheOnly).getOrNull().orEmpty()
                 if (peek.any { it.isVideo }) seasons = folders
             }
 
@@ -225,7 +229,7 @@ class CatalogRepository(
             }
 
             val poster = DirectoryScraper.pickPoster(entries) ?: posterHint ?: posters.get(folder)
-                ?: posterFor(folder)
+                ?: if (cacheOnly) null else posterFor(folder)
             if (poster != null) posters.put(folder, poster)
 
             val sortedVideos = videos.sortedWith(compareBy(naturalOrder) { it.name })
@@ -245,8 +249,8 @@ class CatalogRepository(
             )
         }
 
-    suspend fun episodes(season: Season): Result<List<Episode>> = withContext(Dispatchers.IO) {
-        DirectoryScraper.list(season.url).map { entries ->
+    suspend fun episodes(season: Season, cacheOnly: Boolean = false): Result<List<Episode>> = withContext(Dispatchers.IO) {
+        DirectoryScraper.list(season.url, cacheOnly = cacheOnly).map { entries ->
             entries.filter { it.isVideo }.sortedWith(compareBy(naturalOrder) { it.name }).mapIndexed { i, e ->
                 Episode(NameCleaner.episodeLabel(e.name, i + 1), e.url, i, e.sizeLabel)
             }

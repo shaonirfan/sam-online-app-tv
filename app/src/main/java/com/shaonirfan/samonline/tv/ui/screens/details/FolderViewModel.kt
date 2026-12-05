@@ -58,34 +58,53 @@ class FolderViewModel(
         load()
     }
 
+    /**
+     * Cache-first: the saved listing (if any) is shown immediately, then the servers are asked
+     * for a fresh one, which replaces it only if something changed. Offline, the saved copy stays.
+     */
     fun load() {
-        _state.value = FolderUiState.Loading
+        val started = System.currentTimeMillis()
         viewModelScope.launch {
+            val saved = container.catalog.loadFolder(url, title, posterHint, cacheOnly = true).getOrNull()
+            if (saved != null) apply(saved, "cache", started) else _state.value = FolderUiState.Loading
             container.catalog.loadFolder(url, title, posterHint)
-                .onFailure { _state.value = FolderUiState.Error(it.localizedMessage ?: "Couldn't open this folder") }
-                .onSuccess { content ->
-                    when (content) {
-                        is FolderContent.Grid -> {
-                            _state.value = FolderUiState.Grid(content.items)
-                            TestLog.mark("grid", "title" to NameCleaner.displayTitle(title), "items" to content.items.size)
-                        }
-                        is FolderContent.Title -> {
-                            // Start on the season of the last watched episode, if any.
-                            val last = container.library.lastWatchedUnder(DirectoryScraper.folderUrl(url))
-                            val seasonIndex = if (last != null) {
-                                content.seasons.indexOfFirst { last.url.startsWith(DirectoryScraper.folderUrl(it.url)) }.coerceAtLeast(0)
-                            } else 0
-                            _state.value = FolderUiState.Details(content, seasonIndex, episodes = content.files)
-                            TestLog.mark(
-                                "details", "title" to content.item.displayTitle, "series" to content.isSeries,
-                                "seasons" to content.seasons.size, "files" to content.files.size,
-                                "size" to content.files.firstOrNull()?.sizeLabel?.ifBlank { "-" },
-                            )
-                            if (content.seasons.isNotEmpty()) selectSeason(seasonIndex)
-                            loadRelated()
-                        }
-                    }
+                .onSuccess { fresh -> if (fresh != saved) apply(fresh, "network", started) }
+                .onFailure { e ->
+                    if (saved == null) _state.value = FolderUiState.Error(e.localizedMessage ?: "Couldn't open this folder")
+                    else TestLog.mark("offline", "title" to NameCleaner.displayTitle(title))
                 }
+        }
+    }
+
+    private fun apply(content: FolderContent, source: String, started: Long) {
+        val ms = System.currentTimeMillis() - started
+        when (content) {
+            is FolderContent.Grid -> {
+                _state.value = FolderUiState.Grid(content.items)
+                TestLog.mark("grid", "title" to NameCleaner.displayTitle(title), "items" to content.items.size, "source" to source, "ms" to ms)
+            }
+            is FolderContent.Title -> {
+                val previous = _state.value as? FolderUiState.Details
+                // Keep the season the user is on; otherwise start on the last watched episode's season.
+                val seasonIndex = previous?.seasonIndex?.takeIf { previous.content.seasons == content.seasons } ?: run {
+                    val last = container.library.lastWatchedUnder(DirectoryScraper.folderUrl(url))
+                    if (last != null) content.seasons.indexOfFirst { last.url.startsWith(DirectoryScraper.folderUrl(it.url)) }.coerceAtLeast(0) else 0
+                }
+                _state.value = FolderUiState.Details(
+                    content, seasonIndex,
+                    episodes = if (content.seasons.isEmpty()) content.files else previous?.episodes.orEmpty(),
+                    related = previous?.related.orEmpty(),
+                )
+                TestLog.mark(
+                    "details", "title" to content.item.displayTitle, "series" to content.isSeries,
+                    "seasons" to content.seasons.size, "files" to content.files.size,
+                    "size" to content.files.firstOrNull()?.sizeLabel?.ifBlank { "-" }, "source" to source, "ms" to ms,
+                )
+                if (content.seasons.isNotEmpty() && (previous == null || previous.content.seasons != content.seasons)) {
+                    selectSeason(seasonIndex)
+                }
+                if (previous == null) loadRelated()
+            }
         }
     }
 
@@ -95,10 +114,18 @@ class FolderViewModel(
         seasonJob?.cancel()
         _state.update { (it as? FolderUiState.Details)?.copy(seasonIndex = index, episodesLoading = true) ?: it }
         seasonJob = viewModelScope.launch {
-            val eps = container.catalog.episodes(season).getOrDefault(emptyList())
-            _state.update { (it as? FolderUiState.Details)?.copy(episodes = eps, episodesLoading = false) ?: it }
-            TestLog.mark("episodes", "season" to season.name, "count" to eps.size, "first" to eps.firstOrNull()?.title,
-                "size" to eps.firstOrNull()?.sizeLabel?.ifBlank { "-" })
+            fun show(eps: List<com.shaonirfan.samonline.tv.data.model.Episode>, source: String) {
+                _state.update { (it as? FolderUiState.Details)?.copy(episodes = eps, episodesLoading = false) ?: it }
+                TestLog.mark("episodes", "season" to season.name, "count" to eps.size, "first" to eps.firstOrNull()?.title,
+                    "size" to eps.firstOrNull()?.sizeLabel?.ifBlank { "-" }, "source" to source)
+            }
+            val saved = container.catalog.episodes(season, cacheOnly = true).getOrNull()
+            if (saved != null) show(saved, "cache")
+            val fresh = container.catalog.episodes(season).getOrNull()
+            when {
+                fresh != null && fresh != saved -> show(fresh, "network")
+                fresh == null && saved == null -> show(emptyList(), "none")
+            }
         }
     }
 

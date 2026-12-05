@@ -53,6 +53,8 @@ import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import coil.imageLoader
 import com.shaonirfan.samonline.tv.BuildConfig
+import com.shaonirfan.samonline.tv.data.local.LanguageChoices
+import com.shaonirfan.samonline.tv.data.update.UpdateState
 import com.shaonirfan.samonline.tv.data.remote.DirectoryScraper
 import com.shaonirfan.samonline.tv.ui.components.FocusRestoreEffect
 import com.shaonirfan.samonline.tv.ui.components.LocalAppContainer
@@ -71,6 +73,7 @@ fun SettingsScreen() {
     val index by container.search.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val focus = rememberFocusMemory("settings")
+    val update by container.updates.state.collectAsStateWithLifecycle()
     var showAccount by remember { mutableStateOf(false) }
     var accountUser by remember { mutableStateOf(container.settings.openSubtitlesUser) }
 
@@ -92,9 +95,21 @@ fun SettingsScreen() {
             }
         }
         item {
-            ToggleRow("Subtitles on by default", "Turns on auto-loaded .srt / .vtt subtitles", settings.subtitlesByDefault,
-                Modifier.rememberFocus(focus, "subs")) {
-                container.settings.update { s -> s.copy(subtitlesByDefault = !s.subtitlesByDefault) }
+            ActionRow(
+                "Audio language: ${LanguageChoices.name(LanguageChoices.audio, settings.audioLanguage)}",
+                "Plays this language when a video has it (press OK to change)",
+                Modifier.rememberFocus(focus, "audiolang"),
+            ) {
+                container.settings.update { st -> st.copy(audioLanguage = LanguageChoices.next(LanguageChoices.audio, st.audioLanguage)) }
+            }
+        }
+        item {
+            ActionRow(
+                "Subtitle language: ${LanguageChoices.name(LanguageChoices.subtitles, settings.subtitleLanguage)}",
+                "Turns on subtitles in this language when available (press OK to change)",
+                Modifier.rememberFocus(focus, "subs"),
+            ) {
+                container.settings.update { st -> st.copy(subtitleLanguage = LanguageChoices.next(LanguageChoices.subtitles, st.subtitleLanguage)) }
             }
         }
         item {
@@ -143,6 +158,26 @@ fun SettingsScreen() {
                 context.imageLoader.memoryCache?.clear()
                 context.imageLoader.diskCache?.clear()
                 Toast.makeText(context, "Caches cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
+        item {
+            val u = update
+            val (title, sub) = when (u) {
+                is UpdateState.Available -> "Update to v${u.info.version}" to "Version ${BuildConfig.VERSION_NAME} installed · press OK to download and install (%.0f MB)".format(u.info.sizeBytes / 1048576f)
+                is UpdateState.Downloading -> "Downloading v${u.info.version}… ${(u.progress * 100).toInt()}%" to "Keep the app open"
+                is UpdateState.Installing -> "Installing v${u.info.version}" to "Confirm on the screen that opens"
+                UpdateState.Checking -> "Checking for updates…" to "Version ${BuildConfig.VERSION_NAME}"
+                UpdateState.UpToDate -> "App update" to "Version ${BuildConfig.VERSION_NAME} · up to date (press OK to check again)"
+                is UpdateState.Failed -> "App update" to u.message
+                UpdateState.Idle -> "App update" to "Version ${BuildConfig.VERSION_NAME} · press OK to check for a new version"
+            }
+            ActionRow(title, sub, Modifier.rememberFocus(focus, "update")) {
+                when (u) {
+                    is UpdateState.Available -> container.updates.downloadAndInstall(u.info)
+                    is UpdateState.Failed -> u.info?.let { container.updates.downloadAndInstall(it) } ?: container.updates.check()
+                    is UpdateState.Downloading, is UpdateState.Installing, UpdateState.Checking -> Unit
+                    else -> container.updates.check()
+                }
             }
         }
         item {

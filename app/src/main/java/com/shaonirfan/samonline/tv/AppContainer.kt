@@ -23,6 +23,7 @@ class AppContainer(context: Context) {
     val search = SearchRepository(JsonFileStore(app, "search_index_v2.tsv"), posters, legacyStore = JsonFileStore(app, "search_index.json"))
     val downloads = DownloadManager(app)
     val playback = PlaybackResolver(catalog, library)
+    val updates = com.shaonirfan.samonline.tv.data.update.UpdateManager(app)
     val onlineSubtitles = OnlineSubtitleRepository(
         client = OpenSubtitlesClient(BuildConfig.OPENSUBTITLES_API_KEY, USER_AGENT),
         settings = settings,

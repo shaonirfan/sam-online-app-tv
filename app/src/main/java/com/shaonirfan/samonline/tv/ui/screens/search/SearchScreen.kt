@@ -94,6 +94,7 @@ fun SearchScreen(nav: NavController) {
     val shown = results.filtered(filter)
     val context = LocalContext.current
     val focus = rememberFocusMemory("search")
+    val quickPlay = com.shaonirfan.samonline.tv.ui.components.rememberQuickPlay(nav)
 
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -245,6 +246,7 @@ fun SearchScreen(nav: NavController) {
                                     width = 130.dp,
                                     caption = item.subtitle + (item.year?.let { " · $it" } ?: ""),
                                     onClick = { nav.openItem(item) },
+                                    onPlay = quickPlay,
                                     modifier = Modifier.rememberFocus(focus, "r|" + item.url),
                                 )
                             }

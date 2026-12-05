@@ -188,6 +188,11 @@ if m=$(wait_mark '^details ' 40); then
   shot 03_title_page 3
 else fail "title page did not open"; shot 03_title_page; fi
 
+# 2b. Re-open the same title: v1.1.0+ shows the saved listing instantly, then refreshes
+open_target title:imdb250:0
+if m=$(wait_mark '^details .*source=cache' 15); then pass "re-opened title page from the saved copy in $(field "$m" ms) ms"
+else warn "re-opened title page did not come from the saved copy"; fi
+
 # 3. Series page (first title of the TV & Web Series row) + its episodes
 open_target title:series:0
 if m=$(wait_mark '^details ' 40); then
@@ -265,6 +270,12 @@ shot 14_online_subtitles 2
 key BACK; key BACK; key BACK
 
 # ---------------------------------------------------------------- logs + checks
+if m=$(marks | grep '^update_check ' | tail -1) && [ -n "$m" ]; then
+  info "update check: installed $(field "$m" current), latest release $(field "$m" latest), newer=$(field "$m" newer)"
+fi
+if m=$(marks | grep '^track_prefs ' | tail -1) && [ -n "$m" ]; then
+  info "language prefs: audio $(field "$m" audio), subtitles $(field "$m" subtitles)"
+fi
 marks > "$OUT/testlog.txt"
 A logcat -d -v threadtime > "$OUT/logcat.txt" 2>&1
 A logcat -b crash -d -v threadtime > "$OUT/crash.txt" 2>&1

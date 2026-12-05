@@ -57,16 +57,45 @@ object DirectoryScraper {
         }
     }
 
+    /** Saved listings on disk (set at app start; null in plain JVM tests unless a test sets it). */
+    @Volatile var diskCache: com.shaonirfan.samonline.tv.data.local.ListingDiskCache? = null
+
+    class NotCachedException(url: String) : java.io.IOException("Not saved yet: $url")
+
     fun cached(url: String): List<RemoteEntry>? {
         val hit = cache[folderUrl(url)] ?: return null
         return if (System.currentTimeMillis() - hit.at < CACHE_TTL_MS) hit.entries else null
     }
 
-    /** Lists one folder. Results are cached in memory for 10 minutes. */
-    suspend fun list(url: String, timeoutMs: Int = 15_000, useCache: Boolean = true): Result<List<RemoteEntry>> =
+    /** A saved listing of any age: memory first, then disk. No network. */
+    fun saved(url: String): List<RemoteEntry>? {
+        val base = folderUrl(url)
+        cache[base]?.let { return it.entries }
+        return diskCache?.get(base)?.entries
+    }
+
+    /**
+     * Lists one folder. Fresh listings are kept in memory for 10 minutes and on disk.
+     * [cacheOnly] answers from the saved copy without touching the network; a failed
+     * network fetch falls back to the saved copy (offline browsing).
+     */
+    suspend fun list(
+        url: String,
+        timeoutMs: Int = 15_000,
+        useCache: Boolean = true,
+        cacheOnly: Boolean = false,
+    ): Result<List<RemoteEntry>> =
         withContext(Dispatchers.IO) {
             val base = folderUrl(url)
+            if (cacheOnly) {
+                return@withContext saved(base)?.let { Result.success(it) } ?: Result.failure(NotCachedException(base))
+            }
             if (useCache) cached(base)?.let { return@withContext Result.success(it) }
+            fetch(base, timeoutMs).recoverCatching { e -> saved(base) ?: throw e }
+        }
+
+    private suspend fun fetch(base: String, timeoutMs: Int): Result<List<RemoteEntry>> =
+        withContext(Dispatchers.IO) {
             runCatching {
                 val doc = network.withPermit {
                     Jsoup.connect(base)
@@ -112,6 +141,7 @@ object DirectoryScraper {
                 }.distinctBy { it.url.trimEnd('/') }
                     .sortedWith(compareByDescending<RemoteEntry> { it.isFolder }.thenBy { it.name.lowercase() })
                 cache[base] = CacheEntry(System.currentTimeMillis(), entries)
+                diskCache?.put(base, entries)
                 entries
             }
         }
@@ -137,7 +167,13 @@ object DirectoryScraper {
         } ?: images.first()).url
     }
 
-    fun clearCache() = cache.clear()
+    /** Drops only the in-memory copies (the saved listings stay). */
+    fun clearMemoryCache() = cache.clear()
+
+    fun clearCache() {
+        cache.clear()
+        diskCache?.clear()
+    }
 
     private fun decodePath(path: String): String =
         runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
