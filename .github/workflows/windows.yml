@@ -41,7 +41,16 @@ jobs:
           choco install ffmpeg mkvtoolnix --no-progress -y | tail -3
           echo "C:\\Program Files\\MKVToolNix" >> "$GITHUB_PATH"
           pip install -q playwright pillow
-          choco install potplayer --no-progress -y | tail -12
+      - name: The real PotPlayer, only if its maker signed it
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\PotPlayerSetup64.exe"
+          Invoke-WebRequest 'https://t1.daumcdn.net/potplayer/PotPlayer/Version/Latest/PotPlayerSetup64.exe' -OutFile $f
+          $s = Get-AuthenticodeSignature $f
+          "$($s.Status): $($s.SignerCertificate.Subject)"
+          if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O="?Kakao') { throw 'Not signed by Kakao' }
+          Start-Process -Wait $f -ArgumentList '/S'
+          if (-not (Test-Path 'C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe')) { throw 'PotPlayer did not install' }
       - name: Install it and use it like a person would
         run: |
           powershell -Command "Start-Process -Wait -FilePath (Get-Item dist/*Setup*.exe).FullName -ArgumentList '/S'"
