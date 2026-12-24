@@ -3,6 +3,8 @@ name: Build & Release Android TV APK
 on:
   push:
     branches: [ main, master ]
+    # The Samsung app, docs and test tools don't change the APK.
+    paths-ignore: [ 'tizen/**', 'tools/**', '**.md', '.github/workflows/**' ]
   pull_request:
   workflow_dispatch:
 

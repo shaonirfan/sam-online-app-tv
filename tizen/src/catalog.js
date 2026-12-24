@@ -1,0 +1,181 @@
+/** Rows, folder classification (grid / movie / series), posters and play queues (port of CatalogRepository.kt). */
+import { categories, categoryFor } from './servers.js';
+import { decode, displayTitle, episodeLabel, folderUrl, lastSegment, naturalCompare, parentUrl, sortBy, year } from './names.js';
+import { classify, findPoster, isFolder, isVideo, list, listOrEmpty, pickPoster } from './scraper.js';
+import { limiter, sleep } from './http.js';
+import * as store from './store.js';
+
+const SEASON = /(\bseason\b|\bs\d{1,2}\b|\bseries\s*\d{1,2}\b|\bpart\s*\d{1,2}\b|\bvol(ume)?\.?\s*\d{1,2}\b|\bbook\s*\d{1,2}\b|\bchapter\s*\d{1,2}\b)/i;
+const GROUP = /(★|\s[—–-]\s|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^\(?\d{4}\)?(\s|$)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?)/i;
+const LEADING_YEAR = /^\(?(19\d{2}|20\d{2})/;
+
+export const isSeasonName = (n) => SEASON.test(decode(n));
+export function hasSeasons(entries) {
+  const f = entries.filter(isFolder), n = f.filter((e) => isSeasonName(e.name)).length;
+  return n > 0 && n * 2 >= f.length;
+}
+
+// ---------------------------------------------------------------- posters
+const posterJobs = limiter(4);
+export function cachedPoster(url) {
+  return store.getPoster(classify(url) ? parentUrl(url) : folderUrl(url));
+}
+export async function posterFor(url) {
+  const folder = classify(url) ? parentUrl(url) : folderUrl(url);
+  if (store.getPoster(folder) || store.isPosterMiss(folder)) return store.getPoster(folder);
+  return posterJobs(async () => {
+    if (store.getPoster(folder)) return store.getPoster(folder);
+    const p = await findPoster(folder);
+    store.putPoster(folder, p);
+    return p;
+  });
+}
+
+// ---------------------------------------------------------------- home rows
+let rows = {};
+export async function loadSavedRows() { rows = (await store.idbGet('kv', 'rows')) || {}; return rows; }
+export const savedRows = () => rows;
+
+function freshness(e, nested) {
+  const d = Math.max(e.date || 0, nested || 0), y = parseInt(year(e.name), 10);
+  const boost = y >= 1990 && y <= 2035 ? (y - 1990) * 864e5 * 365 : 0;
+  return d > 0 ? d + boost : boost + e.order * 1000;
+}
+const maxDate = (entries, base) => entries.reduce((m, e) => Math.max(m, e.date || 0), base || 0);
+const byFresh = (entries) => sortBy(entries, (a, b) => freshness(b) - freshness(a));
+
+/** Newest titles of a category, crawled through its year / A-Z / season folders. */
+export async function categoryRow(cat, limit) {
+  limit = limit || 20;
+  let items = await scanCategory(cat, limit);
+  if (!items.length) { await sleep(450); items = await scanCategory(cat, limit); }
+  if (items.length) { rows[cat.id] = items; store.idbSet('kv', 'rows', rows); }
+  return items;
+}
+
+async function scanCategory(cat, limit) {
+  const top = (await listOrEmpty(cat.url)).filter(isFolder);
+  const first = sortBy(top, (a, b) => (LEADING_YEAR.test(b.name.trim()) - LEADING_YEAR.test(a.name.trim())) || freshness(b) - freshness(a)).slice(0, 8);
+  const per = await Promise.all(first.map((f) => scanTop(cat, f, limit)));
+  const queues = per.map((l) => sortBy(l, (a, b) => b.score - a.score));
+  const seen = {}, merged = [];
+  // Round-robin so one huge folder can't crowd out the rest.
+  while (merged.length < limit && queues.some((q) => q.length)) {
+    queues.forEach((q) => {
+      if (!q.length || merged.length >= limit) return;
+      const c = q.shift();
+      if (!seen[c.url]) { seen[c.url] = true; merged.push(c); }
+    });
+  }
+  return sortBy(merged, (a, b) => b.score - a.score).map((c) => {
+    if (c.poster) store.putPoster(c.url, c.poster);
+    return { title: c.title, url: c.url, poster: c.poster || store.getPoster(c.url), subtitle: cat.name };
+  });
+}
+
+async function scanTop(cat, folder, limit) {
+  const inside = await listOrEmpty(folder.url), insideMax = maxDate(inside);
+  const cand = (e, poster, nested) => ({ url: e.url, title: e.name, poster, score: freshness(e, nested) });
+  if (inside.some(isVideo) || (cat.isSeries && hasSeasons(inside))) return [cand(folder, pickPoster(inside), insideMax)];
+  const children = byFresh(inside.filter(isFolder)).slice(0, Math.min(limit, 8));
+  const found = await Promise.all(children.map(async (child) => {
+    const items = await listOrEmpty(child.url), poster = pickPoster(items), m = maxDate(items, insideMax);
+    if (items.some(isVideo) || hasSeasons(items)) return [cand(child, poster, m)];
+    const out = [];
+    for (const deep of byFresh(items.filter(isFolder)).slice(0, 4)) {
+      const di = await listOrEmpty(deep.url);
+      if (!di.some(isVideo)) continue;
+      const dp = pickPoster(di) || poster, dm = maxDate(di, m);
+      if (isSeasonName(deep.name)) {
+        out.push({ url: child.url, title: child.name, poster: poster || dp, score: freshness(deep, dm) });
+        break;
+      }
+      out.push(cand(deep, dp, dm));
+    }
+    return out;
+  }));
+  return [].concat.apply([], found);
+}
+
+// ---------------------------------------------------------------- folders
+const videosOf = (entries) => sortBy(entries.filter(isVideo), (a, b) => naturalCompare(a.name, b.name));
+const toEpisodes = (videos, series) => videos.map((e, i) => ({ title: series ? episodeLabel(e.name, i + 1) : displayTitle(e.name), url: e.url, size: e.size }));
+
+/** {kind:'grid', items} or {kind:'title', item, seasons, files, isSeries}. cacheOnly = saved listings, no network. */
+export async function loadFolder(url, title, posterHint, cacheOnly) {
+  const folder = folderUrl(url), opt = { cacheOnly };
+  const entries = await list(folder, opt), cat = categoryFor(folder);
+  const videos = videosOf(entries), folders = entries.filter(isFolder);
+  const name = decode(title || lastSegment(folder));
+  const group = GROUP.test(name) || !!(cat && folder === cat.url);
+  let seasons = !group && hasSeasons(entries) ? folders.filter((e) => isSeasonName(e.name)) : [];
+  // Season folders with unusual names: peek inside the first one.
+  if (!videos.length && !seasons.length && cat && cat.isSeries && folders.length && folders.length <= 40 && !group) {
+    if ((await listOrEmpty(folders[0].url, opt)).some(isVideo)) seasons = folders;
+  }
+  const sub = cat ? cat.name : '';
+  if (!videos.length && !seasons.length) {
+    const items = folders.map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: sub, y: year(e.name) }));
+    const years = items.filter((i) => i.y).length > items.length / 2;
+    return { kind: 'grid', items: sortBy(items, (a, b) => (years ? (b.y || 0) - (a.y || 0) : 0) || naturalCompare(a.title, b.title)) };
+  }
+  const poster = pickPoster(entries) || posterHint || store.getPoster(folder) || (cacheOnly ? null : await posterFor(folder));
+  if (poster) store.putPoster(folder, poster);
+  const isSeries = seasons.length > 0 || videos.length > 2;
+  return {
+    kind: 'title', isSeries,
+    item: { title: name, url: folder, poster, subtitle: sub },
+    seasons: sortBy(seasons, (a, b) => naturalCompare(a.name, b.name)).map((e) => ({ name: decode(e.name), url: e.url })),
+    files: toEpisodes(videos, isSeries),
+  };
+}
+
+export async function episodes(season, cacheOnly) {
+  return toEpisodes(videosOf(await list(season.url, { cacheOnly })), true);
+}
+
+export async function related(url) {
+  const folder = folderUrl(url), cat = categoryFor(folder);
+  if (!cat || folder === cat.url) return [];
+  const all = (await listOrEmpty(parentUrl(folder))).filter((e) => isFolder(e) && folderUrl(e.url) !== folder);
+  let seed = 7;
+  for (let i = 0; i < folder.length; i++) seed = (seed * 31 + folder.charCodeAt(i)) >>> 0;
+  for (let i = all.length - 1; i > 0; i--) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const j = Math.floor(seed / 4294967296 * (i + 1)), t = all[i];
+    all[i] = all[j]; all[j] = t;
+  }
+  return all.slice(0, 20).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: cat.name }));
+}
+
+// ---------------------------------------------------------------- play queues
+export function toQueue(eps, item) {
+  return eps.map((e) => ({ url: e.url, title: e.title, seriesTitle: displayTitle(item.title), parentUrl: folderUrl(item.url), poster: item.poster }));
+}
+const resumeAt = (url) => { const p = store.progressFor(url); return store.inProgress(p) ? p.pos : 0; };
+export const planFor = (queue, index) => ({ queue, index, start: resumeAt(queue[index].url) });
+
+/** Every video in the file's folder, starting at that file and its saved position. */
+export async function siblingsPlan(videoUrl, seriesTitle, poster) {
+  const folder = parentUrl(videoUrl), videos = videosOf(await listOrEmpty(folder)), many = videos.length > 2;
+  const parent = isSeasonName(lastSegment(folder)) ? parentUrl(folder) : folder;
+  poster = poster || store.getPoster(parent) || store.getPoster(folder);
+  let queue = videos.map((v, i) => ({ url: v.url, title: many ? episodeLabel(v.name, i + 1) : displayTitle(v.name), seriesTitle, parentUrl: parent, poster }));
+  let index = queue.map((q) => q.url).indexOf(videoUrl);
+  if (index < 0) { queue = [{ url: videoUrl, title: displayTitle(lastSegment(videoUrl)), seriesTitle, parentUrl: parent, poster }]; index = 0; }
+  return planFor(queue, index);
+}
+
+/** "Play" on any item: resume point, else first episode / file. */
+export async function resolvePlay(item) {
+  if (item.isVideo) return siblingsPlan(item.url, item.seriesTitle || displayTitle(item.title), item.poster);
+  const c = await loadFolder(item.url, item.title, item.poster);
+  if (c.kind !== 'title') throw new Error('Nothing playable in this folder');
+  const last = store.lastWatchedUnder(folderUrl(item.url));
+  if (last) return siblingsPlan(last.url, displayTitle(c.item.title), c.item.poster);
+  const eps = c.files.length ? c.files : c.seasons.length ? await episodes(c.seasons[0]) : [];
+  if (!eps.length) throw new Error('No video files found');
+  return planFor(toQueue(eps, c.item), 0);
+}
+
+export { categories };

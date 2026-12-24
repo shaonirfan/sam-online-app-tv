@@ -1,0 +1,43 @@
+# SAM Online TV for Samsung
+
+The Android TV app rebuilt for Samsung Smart TVs, **2018 models and newer (Tizen 4+)**. The TV must be on a SAM Online / BDIX connection.
+
+## Install
+
+Samsung only accepts apps signed for your own TV, so [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (free, open source; Windows, macOS, Linux, Raspberry Pi 64-bit, Android, iPhone) signs and installs the file. The first install asks for a Samsung account sign-in.
+
+1. **On the TV:** open **Apps**, press `1 2 3 4 5` on the remote (or the on-screen number pad), turn **Developer mode** on, and enter the IP address of the computer or phone you install from. Then hold the power button until the TV restarts.
+2. Download `SAM-Online-TV-Samsung.wgt` from the newest release whose tag starts with `tizen-v`: <https://github.com/shaonirfan/sam-online-app-tv/releases>
+3. In Apps2Samsung, choose your TV, pick the downloaded file and press **Install**.
+
+From a terminal (for example a Raspberry Pi on the same network):
+
+```sh
+apps2samsung-cli scan
+apps2samsung-cli install SAM-Online-TV-Samsung.wgt --tv <TV IP> --no-browser --launch
+```
+
+Install a newer version the same way; My List and progress stay as long as the old copy isn't removed first.
+
+## Different from the Android app
+
+- No downloads: Samsung gives web apps too little storage for films.
+- No playback-speed menu: Samsung's player has no 0.5x-2x speeds.
+- Formats depend on the TV. Many models from 2018 on have no DTS sound.
+- Settings shows when a new version exists, but it has to be installed as above.
+- The keyboard key on the search screen opens Samsung's own keyboard instead of voice search.
+
+## Remote
+
+OK play/pause · ◀ ▶ seek 10 s (hold for faster) · ▲ ▼ controls · Back closes · ▶ on a poster plays it at once.
+
+## Development
+
+```sh
+npm ci
+npm test                                  # logic, scraper, subtitles, strict AVPlay mock
+npm run build                             # dist/*.wgt (unsigned)
+python3 tools/preview.py /tmp/shots       # drives the app in Chrome with remote keys, saves screenshots
+```
+
+`src/` is logic without UI, `app/` is the TV interface. The OpenSubtitles key comes from the `OPENSUBTITLES_API_KEY` environment variable at build time.

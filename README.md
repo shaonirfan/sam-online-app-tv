@@ -6,6 +6,11 @@ Jetpack Compose for TV. It is a 10-foot, D-pad-only rebuild of [BeeGear](https:/
 > There is no backend or API. Every section is a plain directory-listing page on a private
 > `172.16.50.x` server, so the app only works on a SAM Online / BDIX connection.
 
+
+## Samsung TV (Tizen)
+
+The same app for Samsung Smart TVs from 2018 on lives in [`tizen/`](tizen/README.md), with its own releases (tags starting `tizen-v`).
+
 ## Features
 
 - **Home**: auto-rotating hero carousel (Play / More Info), **Continue Watching** with progress bars,

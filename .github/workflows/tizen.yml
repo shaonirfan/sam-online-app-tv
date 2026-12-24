@@ -1,0 +1,52 @@
+name: Build & Release Samsung TV app
+
+on:
+  push:
+    branches: [ main, master ]
+    paths: [ 'tizen/**', '.github/workflows/tizen.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tizen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm test
+      - name: Build .wgt
+        env:
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+        run: |
+          [ -n "$OPENSUBTITLES_API_KEY" ] || echo "::warning::OPENSUBTITLES_API_KEY secret not set - online subtitles disabled in this build"
+          npm run build
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAM-Online-TV-Samsung
+          path: tizen/dist/*.wgt
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="tizen-v${VERSION}-${{ github.run_number }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+            --title "SAM Online TV for Samsung v${VERSION} (Build ${{ github.run_number }})" \
+            --notes "For Samsung Smart TVs from 2018 on (Tizen 4+). Install guide: https://github.com/${GH_REPO}/blob/main/tizen/README.md"
+          ok=0
+          for i in 1 2 3 4 5 6; do
+            if gh release upload "$TAG" --clobber dist/*.wgt; then ok=1; break; fi
+            echo "Upload attempt $i failed"; sleep $((i * 20))
+          done
+          [ "$ok" = 1 ] || { echo "::error::Could not upload the .wgt; it is in this run's artifacts."; exit 1; }
+          # Never "latest": the Android app updates itself from /releases/latest.
+          gh release edit "$TAG" --draft=false --latest=false

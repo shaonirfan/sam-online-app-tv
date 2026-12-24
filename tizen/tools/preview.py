@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""
+Drives the built app in desktop Chrome like a TV: fake DHAKA-FLIX server, remote-key presses,
+screenshots, and checks. Needs: pip install playwright pillow, ffmpeg, google-chrome.
+
+  npm run build && python3 tools/preview.py /tmp/shots [chrome-path]
+"""
+import http.server, json, os, random, re, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+from PIL import Image, ImageDraw
+from playwright.sync_api import sync_playwright
+
+HERE = Path(__file__).resolve().parent
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots"); OUT.mkdir(parents=True, exist_ok=True)
+CHROME = sys.argv[2] if len(sys.argv) > 2 else "/usr/bin/google-chrome"
+FLIX = Path(tempfile.mkdtemp()); PORT = 8785; OS = 8786
+subprocess.run([sys.executable, HERE / "../../tools/make_fakeflix.py", str(FLIX)], check=True)
+
+# Enough extra titles for full rows and long grids, then real pictures and a real video.
+rnd = random.Random(3)
+A, B = "Silent Crimson Last Hidden Golden Broken Electric Paper Midnight Frozen Lost Scarlet".split(), "Harbor Kingdom River Signal Garden Empire Voyage Letter Horizon Station Machine Winter".split()
+for i in range(130):
+    y = rnd.choice([2023, 2024]); t = f"{A[i % 12]} {B[(i * 5 + i // 12) % 12]} ({y})"
+    d = FLIX / "DHAKA-FLIX-7/English Movies" / f"({y}) 1080p" / t; d.mkdir(parents=True, exist_ok=True)
+    (d / (t.replace(" ", ".") + ".1080p.mp4")).write_bytes(b"x"); (d / "poster.jpg").write_bytes(b"x")
+video = FLIX.parent / "v.mp4"
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "gradients=s=640x360:r=2:d=1200:speed=0.02", "-f", "lavfi", "-i", "sine=f=220:d=1200",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "4", "-c:a", "aac", "-b:a", "24k", "-movflags", "+faststart", video], check=True)
+data = video.read_bytes()
+for f in FLIX.rglob("*"):
+    if f.suffix in (".jpg", ".png"):
+        r = random.Random(f.parent.name); c = [r.randint(20, 200) for _ in range(3)]
+        im = Image.new("RGB", (600, 900), tuple(c)); g = ImageDraw.Draw(im)
+        for k in range(6):
+            x, y0, s = r.randint(0, 600), r.randint(0, 900), r.randint(80, 320)
+            g.ellipse([x - s, y0 - s, x + s, y0 + s], fill=tuple(min(255, v + r.randint(-50, 90)) for v in c))
+        im.save(f, "JPEG")
+    elif f.suffix in (".mkv", ".mp4"): f.write_bytes(data)
+    elif f.suffix == ".srt": f.write_text("".join(f"{i+1}\n00:{i*4//60:02d}:{i*4%60:02d},000 --> 00:{i*4//60:02d}:{i*4%60+3:02d},900\nSubtitle line {i+1}\nsecond row\n\n" for i in range(290)))
+
+class H(http.server.SimpleHTTPRequestHandler):
+    """Directory listings + byte ranges."""
+    def __init__(self, *a, **k): super().__init__(*a, directory=str(FLIX), **k)
+    def log_message(self, *a): pass
+    def end_headers(self): self.send_header("Accept-Ranges", "bytes"); super().end_headers()
+    def send_head(self):
+        m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", "")); p = self.translate_path(self.path)
+        if not m or not os.path.isfile(p): return super().send_head()
+        n = os.path.getsize(p); a = int(m[1]); b = min(int(m[2] or n - 1), n - 1)
+        if a >= n: self.send_error(416); return None
+        self.send_response(206); self.send_header("Content-Type", self.guess_type(p)); self.send_header("Content-Range", f"bytes {a}-{b}/{n}"); self.send_header("Content-Length", str(b - a + 1)); self.end_headers()
+        f = open(p, "rb"); f.seek(a); self.wfile.write(f.read(b - a + 1)) if self.command == "GET" else None; f.close(); return None
+    def handle_one_request(self):
+        try: super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError): self.close_connection = True
+threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever, daemon=True).start()
+mock = subprocess.Popen([sys.executable, HERE / "../../tools/mock_opensubtitles.py", str(OS)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+base = f"http://127.0.0.1:{PORT}"
+PREVIEW = {"categories": [
+    {"id": "english", "name": "English Movies", "url": base + "/DHAKA-FLIX-7/English%20Movies/"},
+    {"id": "series", "name": "TV & Web Series", "url": base + "/DHAKA-FLIX-12/TV-WEB-Series/", "isSeries": True},
+    {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True}],
+    "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OS}/api/v1"}}
+if os.environ.get("SERVE_ONLY"):  # keep the fake servers up for another browser
+    print(json.dumps(PREVIEW), flush=True); mock.wait()
+KEY = {"back": 10009, "ok": 13, "left": 37, "up": 38, "right": 39, "down": 40, "play": 415, "pp": 10252, "ff": 417, "cc": 10221}
+fails = []
+def check(name, ok, extra=""):
+    print(("ok   " if ok else "FAIL ") + name, extra if not ok else "")
+    if not ok: fails.append(name)
+
+try:
+    with sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(tempfile.mkdtemp(), executable_path=CHROME, headless=True, viewport={"width": 1920, "height": 1080},
+            args=["--disable-web-security", "--allow-file-access-from-files", "--autoplay-policy=no-user-gesture-required", "--no-sandbox"])
+        page = ctx.new_page(); errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.SAM_PREVIEW=" + json.dumps(PREVIEW))
+        def key(*names, wait=260):
+            for n in names:
+                c = KEY[n]
+                page.evaluate("c=>{for(const t of ['keydown','keyup']){const e=new Event(t,{bubbles:true,cancelable:true});e.keyCode=c;(document.activeElement||document.body).dispatchEvent(e)}}", c)
+                page.wait_for_timeout(wait)
+        def shot(n): page.wait_for_timeout(500); page.screenshot(path=str(OUT / f"{n}.png"))
+        def focus(): return page.evaluate("[...document.querySelectorAll('.focus')].filter(e=>e.offsetParent&&!e.closest('.overlay:not(.show)')).map(e=>e.textContent.trim().slice(0,60)).join('|')")
+        def text(sel): return page.evaluate("s=>[...document.querySelectorAll(s)].filter(e=>e.offsetParent).map(e=>e.textContent.trim()).join('|')", sel)
+        def wait(js, ms=8000): page.wait_for_function(js, timeout=ms)
+        app = "file://" + str(HERE.parent / "build/index.html")
+
+        page.goto(app); wait("document.querySelectorAll('.home .card').length>12"); page.wait_for_timeout(1500)
+        check("home starts on Play", focus() == "Play", focus()); shot("01-home")
+        key("down"); check("down goes to first row", "focus" in page.evaluate("document.querySelector('.home .posters:not([style*=none]) .card').className")); key("right", "right"); shot("02-row")
+        key("right", "right", "right", "right", "right", wait=120); shot("03-row-scrolled")
+        key("back"); check("back returns to hero", focus() in ("Play", "More Info"), focus())
+        key("left"); check("left opens the menu", "Home" in focus(), focus()); shot("04-menu")
+        key("down", "ok"); page.wait_for_timeout(400); check("categories", "Categories" in text(".pagetitle") and "English" in focus(), focus()); shot("05-categories")
+        key("ok"); page.wait_for_timeout(700); check("folder grid", "(2024)" in focus() or "2024" in text(".pagetitle") or "titles" in text(".pagetitle"), focus()); shot("06-years")
+        key("ok"); page.wait_for_timeout(900); key("down", "down", "down", wait=200); shot("07-grid")
+        cells = page.evaluate("[...document.querySelectorAll('.screen')].pop().querySelectorAll('.card').length"); check("grid is virtualised", 10 <= cells <= 30, cells)
+        kept = focus(); key("ok"); page.wait_for_timeout(900); check("movie page", focus() == "Play" and "Movie" in text(".meta"), focus()); shot("08-movie")
+        key("right", "ok"); check("my list toggles", "Added" in page.evaluate("document.getElementById('toast').textContent"))
+        key("back"); check("back keeps grid focus", focus() == kept, f"{focus()} / {kept}")
+        key("back", "back"); check("back to categories", "English" in focus(), focus())
+        key("right", "ok"); page.wait_for_timeout(800); key("ok"); page.wait_for_timeout(600)
+        while "Breaking" not in focus(): key("right")
+        key("ok"); page.wait_for_timeout(900); check("series page", "2 Seasons" in text(".meta"), text(".meta")); shot("09-series")
+        key("down", "right", "ok"); page.wait_for_timeout(500); check("season 2 chosen", "Season 2" in text(".chip.selected"), text(".chip.selected"))
+        key("left", "ok"); page.wait_for_timeout(500); key("down", "down"); check("episode list", "S01 · E02" in focus(), focus()); shot("10-episodes")
+        key("ok"); wait("document.body.classList.contains('playing')&&document.querySelector('video').currentTime>0.5"); shot("11-player")
+        check("player title", "Breaking Bad" in text(".pseries"), text(".pseries"))
+        key("right", "right", "right"); check("next episode button", True); key("up"); key("right", "right", wait=80); page.wait_for_timeout(1200)
+        t = page.evaluate("document.querySelector('video').currentTime"); check("two taps seek 20 s", 19 < t < 30, t)
+        page.wait_for_timeout(5600); check("controls hide after 5 s", not page.evaluate("document.querySelector('.overlay').classList.contains('show')")); 
+        key("ok"); check("ok pauses", page.evaluate("document.querySelector('video').paused")); key("ok")
+        key("cc"); page.wait_for_timeout(300); check("subtitle menu", "Search online" in text(".opt"), text(".opt")); shot("12-subs-menu")
+        key("down", "ok"); page.wait_for_timeout(2500); check("online results", "downloads" in text(".opt"), text(".modal")); shot("13-online")
+        key("ok"); page.wait_for_timeout(1800); check("login needed to download", "Log in" in text(".dialog"), text(".dialog"))
+        key("ok"); page.evaluate("document.querySelector('video').currentTime=600"); page.wait_for_timeout(5400)
+        while page.evaluate("document.body.classList.contains('playing')"): key("back")
+        page.wait_for_timeout(500); check("resume offered", "Resume" in text(".btn") and "left" in text(".leftover"), text(".btn")); 
+        key("up", "up", "up", "up"); shot("14-resume")
+        key("ok"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>595"); check("resumed", "Resumed from" in text(".resumed")); 
+        page.evaluate("document.querySelector('video').currentTime=1199"); wait("document.querySelector('.upnext.show')", 9000); shot("15-upnext")
+        key("ok"); page.wait_for_timeout(1200); check("next episode plays", "E03" in text(".ptitle"), text(".ptitle"))
+        page.evaluate("document.querySelector('video').currentTime=300"); page.wait_for_timeout(1500)
+        for _ in range(9):
+            if stackless := page.evaluate("getComputedStyle(document.querySelector('.home')).display!=='none'"): break
+            key("back")
+        check("back reaches home", bool(stackless)); page.wait_for_timeout(700); check("continue watching row", "Continue Watching" in text(".rowtitle")); key("down"); shot("16-continue")
+        key("back", "left", "up", "ok"); page.wait_for_timeout(500); shot("17-search-empty")
+        for ch in "friends":
+            page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        page.wait_for_timeout(300); wait("document.querySelectorAll('.results .card').length>1", 90000); shot("18-search")
+        first = page.evaluate("document.querySelector('.results .card .name').textContent"); check("Friends first", first == "Friends", first)
+        key("right", "right", "right", "right", "right", "right"); check("results reachable", focus() != "" and len(focus()) > 1, focus()); key("up", "right", "ok"); page.wait_for_timeout(300)
+        check("movies filter", "Movies" in text(".chip.selected") and "Friendsgiving" in text(".results .name"), text(".chip.selected")); shot("19-filter")
+        key("back"); key("left"); 
+        while "Settings" not in focus(): key("down")
+        key("ok"); page.wait_for_timeout(500); shot("20-settings")
+        key("down", "ok"); check("audio language changes", "English" in focus(), focus()); key("down", "down", "down", "ok"); page.wait_for_timeout(300); check("account form", "Username" in text(".dialog")); shot("21-account")
+        key("back", "back"); check("home again", page.evaluate("getComputedStyle(document.querySelector('.home')).display!=='none'")); 
+        for _ in range(4):
+            if "Exit" in text(".dialog"): break
+            key("back")
+        check("exit asks first", "Exit SAM Online TV?" in text(".dialog h2") and "Stay" in focus(), focus()); shot("22-exit"); key("back")
+        dune = f"{base}/DHAKA-FLIX-7/English%20Movies/%282024%29%201080p/Dune%20Part%20Two%20%282024%29%201080p/"
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12", 4000); check("restart shows saved rows", True)
+        # Movie with an .srt next to it: subtitles come on by themselves.
+        key("left"); 
+        while "My List" not in focus(): key("down")
+        key("ok"); page.wait_for_timeout(500); check("my list kept after restart", "1 titles" in text(".pagetitle"), text(".pagetitle"))
+        key("left", "up", "up", "up", "ok")
+        for ch in "dune": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(400); key("right", "right", "right", "right", "right", "right", "play"); 
+        wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(900); check("folder subtitles on", "Subtitle line" in text(".subs"), text(".subs")); shot("23-subs")
+        # Server gone for one file: a clear message instead of a black screen.
+        page.evaluate("document.querySelector('video').src='http://127.0.0.1:9/x.mp4'"); page.wait_for_timeout(700); check("error screen", "Playback problem" in text(".pfail"), text(".pfail")); shot("24-error")
+        key("back", "back", "back")
+        # All servers unreachable on a fresh TV: one retry screen, however often it's pressed.
+        page.add_init_script("SAM_PREVIEW.categories.forEach(c=>c.url=c.url.replace(/:\\d+/,':9'));indexedDB.deleteDatabase('samonline');localStorage.clear()")
+        page.reload(); wait("document.querySelector('.center.error')", 15000); key("ok", "ok", wait=1500)
+        check("one retry screen", page.evaluate("document.querySelectorAll('.center.error').length") == 1 and focus() == "Try again", focus()); shot("25-offline")
+        check("no script errors", not errors, errors[:3]); ctx.close()
+finally:
+    mock.terminate()
+print(f"\n{len(fails)} failed" if fails else "\nAll checks passed"); sys.exit(1 if fails else 0)

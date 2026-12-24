@@ -61,7 +61,7 @@ class H(BaseHTTPRequestHandler):
     def _api_ok(self):
         if self.headers.get("Api-Key") != KEY:
             self._json(403, {"message": "bad api key"}); return False
-        ua = self.headers.get("User-Agent", "")
+        ua = self.headers.get("X-User-Agent") or self.headers.get("User-Agent", "")
         if not ua.startswith("SAMOnlineTV v"):
             self._json(403, {"message": "bad user agent " + ua}); return False
         return True

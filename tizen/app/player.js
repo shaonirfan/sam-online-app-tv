@@ -1,0 +1,413 @@
+/**
+ * Full-screen player. OK = play/pause, ◀ / ▶ = seek 10 s (hold to scrub faster), ▲ / ▼ = controls,
+ * plus the remote's media keys. Port of PlayerScreen.kt + PlayerController.kt.
+ */
+import { AvplayBackend, Html5Backend, hasAvplay } from '../src/backends.js';
+import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../src/subtitles.js';
+import * as online from '../src/opensubtitles.js';
+import { siblingsPlan } from '../src/catalog.js';
+import * as store from '../src/store.js';
+import { trackLabel, disambiguate, language } from '../src/tracks.js';
+import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, toast, topModal } from './ui.js';
+
+/* global webapis */
+const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
+export const lastError = { text: '' };
+
+export function explainError(code) {
+  if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
+  if (/NO_SUCH_FILE|INVALID_URI|NOT_FOUND/i.test(code)) return 'This file is no longer available on the server.';
+  if (/NOT_SUPPORTED|UNSUPPORTED|CODEC|FORMAT/i.test(code)) return "This TV can't play this video's format.";
+  return 'Playback error (' + code + ')';
+}
+
+export class PlayerScreen {
+  constructor(plan, exit) {
+    this.player = true;
+    this.queue = plan.queue; this.index = plan.index; this.startAt = plan.start; this.exit = exit;
+    this.controls = true; this.scrub = null; this.repeat = 0; this.focusBar = false;
+    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.lastTouch = Date.now();
+    this.build();
+  }
+
+  get item() { return this.queue[this.index]; }
+
+  build() {
+    this.top = h('div', 'ptop');
+    this.time = h('span'); this.left = h('span', 'left');
+    this.fill = h('b'); this.thumb = h('i');
+    this.bar = h('div', 'pbar', [h('div', 'line', this.fill), this.thumb]);
+    this.row = new Row({ key: 'c', cls: 'pbuttons', pad: 0 });
+    this.overlay = h('div', 'overlay', [this.top, h('div', 'pbottom', [h('div', 'times', [this.time, this.left]), this.bar, this.row.el])]);
+    this.subs = h('div', 'subs');
+    this.spinner = loading('');
+    this.note = h('div', 'resumed');
+    this.upnext = h('div', 'upnext');
+    this.fail = h('div', 'pfail');
+    this.el = h('div', 'screen player', [this.subs, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
+  }
+
+  show() {
+    document.body.classList.add('playing');
+    if (this.backend) return;
+    const cb = {
+      ready: () => this.onReady(),
+      buffering: (b) => this.setBuffering(b),
+      ended: () => this.onEnded(),
+      error: (e) => this.onError(e),
+      subtitle: (text, ms) => this.onEmbedded(text, ms),
+    };
+    this.backend = hasAvplay() ? new AvplayBackend(cb) : new Html5Backend(cb);
+    this.ticker = setInterval(() => this.tick(), 250);
+    this.vis = () => {
+      if (document.hidden) { this.save(); this.backend.suspend(); } else { this.backend.restore(); this.showControls(); }
+    };
+    document.addEventListener('visibilitychange', this.vis);
+    quiet(() => webapis.appcommon.setScreenSaver(webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_OFF));
+    this.load(this.index, this.startAt);
+    if (this.queue.length === 1) this.expandQueue();
+  }
+
+  destroy() {
+    this.save();
+    this.dead = true;
+    clearInterval(this.ticker); clearInterval(this.countdown); clearTimeout(this.seekTimer);
+    document.removeEventListener('visibilitychange', this.vis);
+    this.backend.close();
+    document.body.classList.remove('playing');
+    quiet(() => webapis.appcommon.setScreenSaver(webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_ON));
+  }
+
+  /** A single file started from search: find its siblings for "Next Episode". */
+  async expandQueue() {
+    const it = this.item;
+    const plan = await siblingsPlan(it.url, it.seriesTitle || it.title, it.poster).catch(() => null);
+    if (!plan || plan.queue.length < 2 || this.dead || this.item.url !== it.url) return;
+    this.queue = plan.queue; this.index = plan.index;
+    this.paint();
+  }
+
+  // ---------------------------------------------------------------- loading
+  async load(index, start) {
+    this.save();
+    const gen = (this.gen = (this.gen || 0) + 1);
+    this.index = index; this.ready = false; this.ended = false; this.error = null;
+    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.pending = null; this.scrub = null;
+    this.subs.textContent = ''; this.fail.className = 'pfail'; this.hideUpNext();
+    this.setBuffering(true);
+    this.focusBar = false; this.row.items = []; this.row.cur = this.index > 0 ? 2 : 1; // play / pause
+    this.showControls();
+    this.note.classList.remove('show');
+    if (start > 10000) {
+      this.note.textContent = 'Resumed from ' + formatDuration(start);
+      this.note.classList.add('show');
+      clearTimeout(this.noteTimer);
+      this.noteTimer = setTimeout(() => this.note.classList.remove('show'), 4000);
+    }
+    const url = this.item.url;
+    this.backend.open(url, start || 0);
+    // Subtitles load alongside the video: a slow folder never delays the start.
+    const [saved, folder] = await Promise.all([online.cachedOnline(url), findSubtitles(url)]);
+    if (gen !== this.gen || this.dead) return;
+    this.folderSubs = folder;
+    if (saved) this.setOnline(saved);
+    this.subsKnown = gen;
+    this.autoSubtitle();
+  }
+
+  onReady() {
+    this.ready = true;
+    this.setBuffering(false);
+    this.readyGen = this.gen;
+    this.paint();
+    const want = store.settings.audioLanguage;
+    if (want) {
+      const t = this.backend.tracks().filter((x) => x.type === 'AUDIO');
+      const m = t.filter((x) => language(x.lang) === language(want))[0];
+      if (m && m.index !== this.backend.currentAudio()) this.selectTrack(m);
+    }
+    this.autoSubtitle();
+  }
+
+  /** The TV only switches tracks while playing: retry briefly. */
+  selectTrack(t, tries) {
+    const gen = this.gen;
+    if (this.backend.select(t.type, t.index) || (tries || 0) > 12) return;
+    setTimeout(() => { if (gen === this.gen && !this.dead) this.selectTrack(t, (tries || 0) + 1); }, 400);
+  }
+
+  onEnded() {
+    this.ended = true;
+    this.save(true);
+    const hasNext = this.index < this.queue.length - 1;
+    if (!hasNext) { setTimeout(() => { if (this.ended && !this.dead) this.exit(); }, 1500); return; }
+    if (!store.settings.autoplayNext) { this.showControls(); return; }
+    let s = 10;
+    const count = h('div', 'count', 'Next episode in 10');
+    this.upRow = new Row({ key: 'u', cls: 'buttons', pad: 0 });
+    this.upRow.set([button('Play now', 'play', () => this.next(), true), button('Cancel', 'close', () => { this.hideUpNext(); this.showControls(); })]);
+    this.upnext.textContent = '';
+    [count, h('div', 'uptitle', this.queue[this.index + 1].title), this.upRow.el].forEach((e) => this.upnext.appendChild(e));
+    this.upnext.classList.add('show');
+    this.controls = false; this.paint();
+    this.upRow.focus();
+    this.countdown = setInterval(() => { if (--s <= 0) this.next(); else count.textContent = 'Next episode in ' + s; }, 1000);
+  }
+  hideUpNext() { clearInterval(this.countdown); this.upRow = null; this.upnext.classList.remove('show'); }
+
+  onError(code) {
+    lastError.text = code + ' · ' + this.item.url.replace(/^.*\//, '');
+    this.error = code;
+    this.setBuffering(false);
+    this.save();
+    this.cues = null; this.drawSub('');
+    this.failRow = new Row({ key: 'f', cls: 'buttons', pad: 0 });
+    const at = this.lastPos || 0;
+    this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), button('Back', 'prev', () => this.exit())]);
+    this.fail.textContent = '';
+    [h('h2', '', 'Playback problem'), h('p', '', explainError(code)), this.failRow.el].forEach((e) => this.fail.appendChild(e));
+    this.fail.className = 'pfail show';
+    this.controls = false; this.paint();
+    this.failRow.focus();
+  }
+
+  // ---------------------------------------------------------------- progress
+  save(finished) {
+    if (!this.backend || !this.ready) return;
+    const it = this.item, dur = this.backend.duration() || this.dur || 0, pos = finished ? dur : this.position();
+    if (dur <= 0 || (pos < 5000 && !finished)) return;
+    store.saveProgress({ url: it.url, title: it.title, seriesTitle: it.seriesTitle, parentUrl: it.parentUrl, poster: it.poster, pos: Math.round(pos), dur: Math.round(dur), at: Date.now() });
+  }
+
+  position() {
+    const t = this.backend.time();
+    // Until a seek lands, the player still reports the old position.
+    if (this.pending && (Math.abs(t - this.pending.to) < 3000 || Date.now() - this.pending.at > 8000)) this.pending = null;
+    return this.pending ? this.pending.to : t;
+  }
+
+  tick() {
+    if (this.dead) return;
+    if (this.ready) { this.lastPos = this.position(); this.dur = this.backend.duration() || this.dur; }
+    if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
+    const playing = this.isPlaying();
+    if (playing !== this.wasPlaying) { this.wasPlaying = playing; if (!playing) this.save(); this.paint(); }
+    this.n = (this.n || 0) + 1;
+    if (playing && this.n % 20 === 0) this.save();
+    if (this.controls || this.scrub != null) this.paintTime();
+    if (this.controls && playing && this.scrub == null && !topModal() && Date.now() - this.lastTouch > 5000) { this.controls = false; this.paint(); }
+  }
+
+  isPlaying() { return this.ready && !this.ended && !this.error && this.backend.playing(); }
+  setBuffering(b) { this.buffering = b; this.spinner.style.display = b && !this.error ? '' : 'none'; }
+
+  // ---------------------------------------------------------------- actions
+  toggle() {
+    if (!this.ready) return;
+    if (this.ended) { this.load(this.index, 0); return; }
+    if (this.backend.playing()) this.backend.pause(); else this.backend.play();
+  }
+  seek(ms) {
+    if (!this.ready || this.ended) return;
+    const d = this.dur || 0, to = Math.max(0, d > 0 ? Math.min(ms, d - 1000) : ms);
+    this.pending = { to, at: Date.now() };
+    this.backend.seek(to);
+    if (this.sub.kind === 'emb') this.drawSub('');
+    this.paintTime();
+  }
+  next() {
+    if (this.index >= this.queue.length - 1) return;
+    const p = store.progressFor(this.queue[this.index + 1].url);
+    this.load(this.index + 1, store.inProgress(p) ? p.pos : 0);
+  }
+  prev() { if (this.index > 0) this.load(this.index - 1, 0); }
+  showControls() { this.lastTouch = Date.now(); if (!this.error) this.controls = true; this.paint(); }
+
+  // ---------------------------------------------------------------- painting
+  paint() {
+    const it = this.item, b = (name, label, ok, big) => ({ el: h('div', 'cbtn' + (big ? ' big' : ''), [icon(name, big ? 60 : 48), label ? h('span', '', label) : null]), ok, id: name });
+    this.top.textContent = '';
+    if (it.seriesTitle && it.seriesTitle !== it.title) this.top.appendChild(h('div', 'pseries', it.seriesTitle));
+    this.top.appendChild(h('div', 'ptitle', it.title));
+    const list = [];
+    if (this.index > 0) list.push(b('prev', '', () => this.prev()));
+    list.push(b('replay', '10', () => this.seek(this.position() - 10000)));
+    const playing = this.isPlaying(), main = b(playing ? 'pause' : 'play', '', () => this.toggle(), true);
+    main.id = 'main';
+    list.push(main, b('forward', '10', () => this.seek(this.position() + 10000)));
+    if (this.index < this.queue.length - 1) list.push(b('next', 'Next Episode', () => this.next()));
+    const s = b('cc', 'Subtitles', () => this.subtitleMenu());
+    s.el.classList.add('push');
+    list.push(s, b('audio', 'Audio', () => this.audioMenu()));
+    this.row.set(list);
+    const shown = this.controls || this.scrub != null;
+    this.overlay.classList.toggle('show', shown);
+    this.subs.classList.toggle('up', shown);
+    this.bar.classList.toggle('focus', shown && this.focusBar);
+    if (this.controls && !this.focusBar) this.row.focus(); else this.row.blur();
+    this.paintTime();
+  }
+  paintTime() {
+    const d = this.dur || 0, pos = this.scrub != null ? this.scrub : this.ready ? this.position() : 0, f = d > 0 ? Math.max(0, Math.min(1, pos / d)) : 0;
+    this.time.textContent = formatDuration(pos);
+    this.time.className = this.scrub != null ? 'scrub' : '';
+    this.left.textContent = '-' + formatDuration(Math.max(0, d - pos));
+    this.fill.style.width = f * 100 + '%';
+    this.thumb.style.left = f * 100 + '%';
+  }
+  drawSub(text) {
+    if (text === this.subText) return;
+    this.subText = text;
+    this.subs.textContent = '';
+    if (text) text.split('\n').forEach((l) => this.subs.appendChild(h('div', '', l)));
+  }
+
+  // ---------------------------------------------------------------- subtitles + audio
+  setOnline(saved) { this.onlineSub = saved; }
+
+  /** Default choice: downloaded online > folder file in the preferred language > embedded track > none. */
+  autoSubtitle() {
+    const want = store.settings.subtitleLanguage;
+    if (this.subPicked === this.gen || this.subsKnown !== this.gen) return;
+    if (this.onlineSub) { this.pick({ kind: 'online' }); return; }
+    if (!want) return;
+    const f = this.folderSubs.filter((s) => s.lang === want)[0] || (want === 'en' && this.folderSubs.filter((s) => s.lang === 'und')[0]);
+    if (f) { if (this.sub.src !== f) this.pick({ kind: 'file', src: f }); return; }
+    if (this.readyGen !== this.gen) return;
+    const t = this.textTracks().filter((x) => language(x.lang) === language(want))[0];
+    if (t) this.pick({ kind: 'emb', index: t.index, track: t });
+  }
+  textTracks() { return this.ready ? this.backend.tracks().filter((t) => t.type === 'TEXT') : []; }
+
+  async pick(choice, byUser) {
+    if (byUser) this.subPicked = this.gen;
+    this.sub = choice; this.cues = null; this.offset = 0;
+    this.drawSub('');
+    if (choice.kind === 'emb') this.selectTrack(choice.track);
+    if (choice.kind === 'online') { this.cues = parseSubtitle(this.onlineSub.text); this.offset = this.onlineSub.offset || 0; }
+    if (choice.kind === 'file') {
+      try {
+        const cues = choice.src.cues || (choice.src.cues = await fetchSubtitle(choice.src.url));
+        if (this.sub === choice) this.cues = cues;
+      } catch (e) { if (byUser) toast("Couldn't load this subtitle file"); }
+    }
+  }
+
+  onEmbedded(text, ms) {
+    if (this.sub.kind !== 'emb') return;
+    this.drawSub(clean(text));
+    clearTimeout(this.embTimer);
+    this.embTimer = setTimeout(() => { if (this.sub.kind === 'emb') this.drawSub(''); }, Math.min(ms, 12000));
+  }
+
+  subtitleMenu() {
+    const s = this.sub, opts = [{ label: 'Off', selected: s.kind === 'off', go: () => this.pick({ kind: 'off' }, true) }];
+    const tracks = [];
+    if (this.onlineSub) tracks.push({ label: 'English (OpenSubtitles)', selected: s.kind === 'online', go: () => this.pick({ kind: 'online' }, true) });
+    this.folderSubs.forEach((f) => tracks.push({ label: f.label, selected: s.src === f, go: () => this.pick({ kind: 'file', src: f }, true) }));
+    this.textTracks().forEach((t) => tracks.push({ label: trackLabel(t), selected: s.kind === 'emb' && s.index === t.index, go: () => this.pick({ kind: 'emb', index: t.index, track: t }, true) }));
+    const labels = disambiguate(tracks.map((t) => t.label));
+    tracks.forEach((t, i) => { t.label = labels[i]; opts.push(t); });
+    if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
+    if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
+    listDialog('Subtitles', opts, (i) => { opts[i].go(); this.showControls(); });
+  }
+
+  audioMenu() {
+    const t = this.ready ? this.backend.tracks().filter((x) => x.type === 'AUDIO') : [], cur = this.backend.currentAudio();
+    const labels = disambiguate(t.map(trackLabel));
+    listDialog('Audio', t.map((x, i) => ({ label: labels[i], selected: x.index === cur })), (i) => { this.selectTrack(t[i]); this.showControls(); });
+  }
+
+  syncMenu() {
+    const steps = [-2000, -1000, -500, 500, 1000, 2000], sec = (ms) => (Math.abs(ms) / 1000).toFixed(1) + ' s';
+    listDialog('Subtitle sync', steps.map((ms) => ({ label: 'Show subtitles ' + sec(ms) + (ms < 0 ? ' earlier' : ' later') })), (i) => {
+      this.offset += steps[i];
+      if (this.sub.kind === 'online') { this.onlineSub.offset = this.offset; online.saveOnline(this.item.url, this.onlineSub); }
+      toast('Subtitles moved ' + sec(steps[i]) + (steps[i] < 0 ? ' earlier' : ' later'));
+    });
+  }
+
+  async searchOnline() {
+    const gen = this.gen, it = this.item;
+    let open = true;
+    const wait = messageDialog('Searching OpenSubtitles…', 'Matching this exact file first, then by title.', [], () => { open = false; });
+    const alive = () => open && gen === this.gen && !this.dead;
+    const failed = (e) => { if (!alive()) return; closeModal(wait); this.onlineFailed(e); };
+    let subs;
+    try { subs = await online.searchOnline(it.url, it.seriesTitle); } catch (e) { failed(e); return; }
+    if (!alive()) return;
+    closeModal(wait);
+    if (!subs.length) { this.onlineFailed(new Error('No English subtitles found online for this video.')); return; }
+    const n = (x) => (x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1000 ? (x / 1000).toFixed(1) + 'k' : x);
+    listDialog('English subtitles online', subs.map((s) => ({ label: (s.exact ? '✓ Exact match · ' : '') + s.release.slice(0, 70) + (s.sdh ? ' · SDH' : '') + ' · ' + n(s.downloads) + ' downloads' })), async (i) => {
+      let on = true;
+      const w = messageDialog('Downloading subtitle…', subs[i].release, [], () => { on = false; });
+      try {
+        const r = await online.downloadOnline(subs[i], it.url);
+        closeModal(w);
+        if (gen !== this.gen || this.dead) return;
+        this.setOnline(r.saved);
+        this.pick({ kind: 'online' }, true);
+        toast('Subtitle added' + (r.remaining >= 0 ? ' · ' + r.remaining + ' downloads left today' : ''), 4000);
+      } catch (e) { closeModal(w); if (on && !this.dead) this.onlineFailed(e); }
+    });
+  }
+  onlineFailed(e) {
+    messageDialog('Online subtitles', e.message + (e.quota ? ' Log in under Settings → Subtitles account for 20 downloads a day.' : ''), [{ label: 'Close', icon: 'close' }]);
+  }
+
+  // ---------------------------------------------------------------- keys
+  scrubBy(dir) {
+    if (!this.ready || this.ended) return;
+    const step = this.repeat < 6 ? 10000 : this.repeat < 20 ? 30000 : 60000, d = this.dur || 0;
+    this.repeat++;
+    const base = this.scrub != null ? this.scrub : this.position();
+    this.scrub = Math.max(0, d > 0 ? Math.min(d - 1000, base + dir * step) : base + dir * step);
+    this.lastTouch = Date.now();
+    this.overlay.classList.add('show');
+    this.subs.classList.add('up');
+    this.paintTime();
+    this.commitIn(900); // also covers remotes that never send a key-up
+  }
+  /** Several quick taps become one seek. */
+  commitIn(ms) {
+    clearTimeout(this.seekTimer);
+    this.seekTimer = setTimeout(() => {
+      const to = this.scrub;
+      this.scrub = null; this.repeat = 0;
+      if (to != null && !this.dead) { this.seek(to); this.controls = true; this.focusBar = true; this.lastTouch = Date.now(); this.paint(); }
+    }, ms);
+  }
+  keyup(k) { if (this.scrub != null && (k === 'left' || k === 'right' || k === 'ff' || k === 'rw')) { this.repeat = 0; this.commitIn(300); } }
+
+  handle(k) {
+    if (this.error) return this.failRow.handle(k);
+    if (this.upRow) return this.upRow.handle(k);
+    this.lastTouch = Date.now();
+    if (k === 'playpause') { this.toggle(); this.showControls(); return true; }
+    if (k === 'play') { if (!this.backend.playing()) this.toggle(); this.showControls(); return true; }
+    if (k === 'pause') { this.backend.pause(); this.showControls(); return true; }
+    if (k === 'stop') { this.exit(); return true; }
+    if (k === 'next') { this.next(); return true; }
+    if (k === 'prev') { this.prev(); return true; }
+    if (k === 'ff' || k === 'rw') { this.scrubBy(k === 'ff' ? 1 : -1); return true; }
+    if (k === 'caption') { this.subtitleMenu(); return true; }
+    if (!this.controls || this.focusBar) {
+      if (k === 'left' || k === 'right') { this.focusBar = true; this.scrubBy(k === 'right' ? 1 : -1); return true; }
+      if (k === 'ok') { clearTimeout(this.seekTimer); if (this.scrub != null) this.commitIn(0); else { this.toggle(); this.focusBar = true; this.showControls(); } return true; }
+      if (!this.controls) { this.focusBar = true; this.showControls(); return true; }
+      if (k === 'down') { this.focusBar = false; this.showControls(); }
+      return true;
+    }
+    if (k === 'up') { this.focusBar = true; this.paint(); return true; }
+    return this.row.handle(k);
+  }
+
+  back() {
+    if (this.upRow) { this.hideUpNext(); this.showControls(); return true; }
+    if (this.scrub != null) { clearTimeout(this.seekTimer); this.scrub = null; this.repeat = 0; this.paint(); return true; }
+    if (this.controls && this.isPlaying()) { this.controls = false; this.paint(); return true; }
+    return false; // leaves the player
+  }
+}
