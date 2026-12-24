@@ -16,12 +16,13 @@ function pick(releases, current) {
   }
   return best;
 }
-async function check(current, get = fetch) {
-  const r = await get(API, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+/** get: Chromium's fetch. Node's own gives up on a connection after 250 ms, too short from Bangladesh to GitHub. */
+async function check(current, get, api) {
+  const r = await get(api || API, { headers: { accept: 'application/vnd.github+json' }, cache: 'no-store', signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? 'GitHub is limiting requests from this network. Try again in an hour' : 'GitHub answered with error ' + r.status);
   return pick(await r.json(), current);
 }
-async function download(u, dir, onPart, get = fetch) {
+async function download(u, dir, onPart, get) {
   const r = await get(u.url);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const total = +r.headers.get('content-length') || 0, hash = crypto.createHash('sha256'), file = path.join(dir, 'SAM-Online-TV-Setup-' + u.version + '.exe');

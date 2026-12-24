@@ -1,6 +1,6 @@
 # SAM Online TV for Windows
 
-The same app as on the TV (DHAKA-FLIX and CircleFTP in one library), for Windows 10 / 11, 64-bit.
+DHAKA-FLIX and CircleFTP in one library, as a desktop program for Windows 10 / 11 (64-bit), with its own interface and player.
 
 ## Install
 From [Releases](https://github.com/shaonirfan/sam-online-app-tv/releases), the newest **windows-v…**:
@@ -11,22 +11,13 @@ From [Releases](https://github.com/shaonirfan/sam-online-app-tv/releases), the n
 The files aren't signed, so Windows may show "Windows protected your PC": **More info → Run anyway**.
 
 ## Players
-- **Built-in** (mpv): HEVC, AV1, AC3, DTS, TrueHD, styled and picture subtitles.
-- **PotPlayer**, if it's installed: the *PotPlayer* button in the player, or always, with Settings → Video player. Your place is saved while PotPlayer plays.
+- **Built-in** (mpv): HEVC, AV1, AC3, DTS, TrueHD, styled and picture subtitles; speed, picture and sound settings, playlist, frame pictures, playback information.
+- **PotPlayer**, if it's installed: *Open in PotPlayer* on any title, or always, with Settings → Video player. Episodes go in as a playlist, and your place is saved while PotPlayer plays.
 
-## Mouse and keyboard
-| | |
-|---|---|
-| Click / double-click the video | Pause / full screen |
-| Wheel over the video | Volume |
-| ← → | Back / forward 10 s, hold to go faster |
-| Space, F or F11, M | Pause, full screen, mute |
-| ↑ ↓ (buttons hidden) | Volume |
-| C, A, N, P | Subtitles, audio, next, previous episode |
-| Esc, Backspace, mouse back button | Back |
-| Ctrl+F | Search |
+## Keyboard
+F1 lists every shortcut. The main ones: Space, ← → (jump), ↑ ↓ (volume), F (full screen), C / A (subtitles, audio), N / P (episodes), [ ] (speed), Ctrl+F (search), Alt+← (back). Right-click anything for more.
 
 ## Build
-`npm ci && npm run mpv && npm run dist` on Windows. The pages come from `../tizen` (shared with the Samsung app); `app/` replaces its player and platform parts, `main/` is the Electron side. `test/e2e.py` drives the finished app.
+`npm ci && npm run mpv && npm run dist` on Windows. `app/` is the interface, `main/` the Electron side; reading the servers, search and subtitles come from `../tizen/src`, shared with the Samsung app. `test/e2e.py` drives the finished app, including a real PotPlayer and a real update.
 
 The bundled [mpv](https://mpv.io) 0.42.0 is GPL software and runs as a separate program; its licence is in `resources/mpv`, its source at https://github.com/mpv-player/mpv/tree/v0.42.0.

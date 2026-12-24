@@ -7,7 +7,6 @@ import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../sr
 import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
 import { sameOn, siblingsPlan, versionsOf } from '../src/catalog.js';
-import { playElsewhere, playerExtras, thisDevice } from './platform.js';
 import { MseBackend, playable } from '../src/mse.js';
 import { decode, lastSegment } from '../src/names.js';
 import { normalize } from '../src/names.js';
@@ -24,8 +23,8 @@ export function explainError(code) {
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
   if (/NO_SUCH_FILE|INVALID_URI|NOT_FOUND/i.test(code)) return 'This file is no longer available on the server.';
   if (/DID_NOT_START/.test(code)) return "This video didn't start.";
-  if (/SEEK/i.test(code)) return 'This ' + thisDevice + " can't jump to that point in this file.";
-  if (/NOT_SUPPORTED|UNSUPPORTED|CODEC|FORMAT/i.test(code)) return 'This ' + thisDevice + " can't play this video's format.";
+  if (/SEEK/i.test(code)) return "This TV can't jump to that point in this file.";
+  if (/NOT_SUPPORTED|UNSUPPORTED|CODEC|FORMAT/i.test(code)) return "This TV can't play this video's format.";
   return 'Playback error (' + code + ')';
 }
 
@@ -137,8 +136,7 @@ export class PlayerScreen {
     this.useOwn(null);
     this.copies = this.findCopies();
     // Before starting in the middle, make sure the TV can jump in this file at all.
-    // (A backend that plays everything itself needs none of this.)
-    this.header = this.backend.all || /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url) ? Promise.resolve(null) : openMkv(url);
+    this.header = /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url) ? Promise.resolve(null) : openMkv(url);
     this.header.catch(() => {});
     if (start > 0) {
       const f = await Promise.race([this.header.catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]);
@@ -295,12 +293,6 @@ export class PlayerScreen {
   setBuffering(b) { this.buffering = b; this.spinner.style.display = b && !this.error ? '' : 'none'; }
 
   // ---------------------------------------------------------------- actions
-  /** Goes on in another program on this computer (Windows). */
-  hand() {
-    const f = this.sub.kind === 'file' ? this.sub.src : this.folderSubs[0];
-    this.save();
-    if (playElsewhere({ queue: this.queue, index: this.index, start: this.ready ? this.position() : this.wantStart || 0, sub: f && f.url }, true, () => {})) this.exit();
-  }
   toggle() {
     if (!this.ready) return;
     if (this.ended) { this.load(this.index, 0); return; }
@@ -350,12 +342,10 @@ export class PlayerScreen {
     (sv || s).el.classList.add('push');
     if (sv) list.push(sv);
     list.push(s, b('audio', 'Audio', () => this.audioMenu()));
-    playerExtras(this).forEach((x) => list.push(b(x.icon, x.label, x.ok)));
     this.row.set(list);
     const shown = this.controls || this.scrub != null;
     this.overlay.classList.toggle('show', shown);
     this.subs.classList.toggle('up', shown);
-    if (this.backend && this.backend.all) this.backend.raiseSubs(shown);
     this.bar.classList.toggle('focus', shown && this.focusBar);
     if (this.controls && !this.focusBar) this.row.focus(); else this.row.blur();
     this.paintTime();
@@ -425,7 +415,7 @@ export class PlayerScreen {
     if (f) { if (this.sub.src !== f) this.pick({ kind: 'file', src: f }); return; }
     if (this.readyGen !== this.gen || this.inside !== this.gen || this.sub.kind !== 'off') return;
     const same = (l) => language(l) === language(want), all = this.textTracks();
-    const t = this.mkv || this.backend.all ? bestTrack(all, same) || (want === 'en' ? bestTrack(all, (l) => !language(l)) : null) : all.filter((x) => same(x.lang))[0];
+    const t = this.mkv ? bestTrack(all, same) || (want === 'en' ? bestTrack(all, (l) => !language(l)) : null) : all.filter((x) => same(x.lang))[0];
     if (t) this.pickInside(t);
   }
   pickInside(t, byUser) {
@@ -441,7 +431,6 @@ export class PlayerScreen {
     this.sub = choice; this.cues = null; this.offset = 0;
     this.drawSub('');
     this.closeStream();
-    if (this.backend.all) { this.backend.subDelay(0); if (choice.kind !== 'emb') this.backend.hideSubs(); }
     if (choice.kind === 'mkv') { this.stream = new MkvSubtitles(this.mkv, choice.track); this.cues = this.stream.cues; }
     if (choice.kind === 'emb') this.selectTrack(choice.track);
     if (choice.kind === 'online') { this.cues = parseSubtitle(this.onlineSub.text); this.offset = this.onlineSub.offset || 0; }
@@ -469,7 +458,7 @@ export class PlayerScreen {
     const labels = disambiguate(tracks.map((t) => t.label));
     tracks.forEach((t, i) => { t.label = labels[i]; opts.push(t); });
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
-    if (this.cues || (s.kind === 'emb' && this.backend.all)) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
+    if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
     listDialog('Subtitles', opts, (i) => { opts[i].go(); this.showControls(); });
   }
 
@@ -483,7 +472,6 @@ export class PlayerScreen {
     const steps = [-2000, -1000, -500, 500, 1000, 2000], sec = (ms) => (Math.abs(ms) / 1000).toFixed(1) + ' s';
     listDialog('Subtitle sync', steps.map((ms) => ({ label: 'Show subtitles ' + sec(ms) + (ms < 0 ? ' earlier' : ' later') })), (i) => {
       this.offset += steps[i];
-      if (this.sub.kind === 'emb') this.backend.subDelay(this.offset);
       if (this.sub.kind === 'online') { this.onlineSub.offset = this.offset; online.saveOnline(this.item.url, this.onlineSub); }
       toast('Subtitles moved ' + sec(steps[i]) + (steps[i] < 0 ? ' earlier' : ' later'));
     });
