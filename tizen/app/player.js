@@ -6,6 +6,7 @@ import { AvplayBackend, Html5Backend, hasAvplay } from '../src/backends.js';
 import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../src/subtitles.js';
 import * as online from '../src/opensubtitles.js';
 import { siblingsPlan } from '../src/catalog.js';
+import { normalize } from '../src/names.js';
 import * as store from '../src/store.js';
 import { trackLabel, disambiguate, language } from '../src/tracks.js';
 import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, toast, topModal } from './ui.js';
@@ -48,7 +49,7 @@ export class PlayerScreen {
   }
 
   show() {
-    document.body.classList.add('playing');
+    document.documentElement.classList.add('playing');
     if (this.backend) return;
     const cb = {
       ready: () => this.onReady(),
@@ -74,7 +75,7 @@ export class PlayerScreen {
     clearInterval(this.ticker); clearInterval(this.countdown); clearTimeout(this.seekTimer);
     document.removeEventListener('visibilitychange', this.vis);
     this.backend.close();
-    document.body.classList.remove('playing');
+    document.documentElement.classList.remove('playing');
     quiet(() => webapis.appcommon.setScreenSaver(webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_ON));
   }
 
@@ -227,7 +228,7 @@ export class PlayerScreen {
   paint() {
     const it = this.item, b = (name, label, ok, big) => ({ el: h('div', 'cbtn' + (big ? ' big' : ''), [icon(name, big ? 60 : 48), label ? h('span', '', label) : null]), ok, id: name });
     this.top.textContent = '';
-    if (it.seriesTitle && it.seriesTitle !== it.title) this.top.appendChild(h('div', 'pseries', it.seriesTitle));
+    if (it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title)) this.top.appendChild(h('div', 'pseries', it.seriesTitle));
     this.top.appendChild(h('div', 'ptitle', it.title));
     const list = [];
     if (this.index > 0) list.push(b('prev', '', () => this.prev()));

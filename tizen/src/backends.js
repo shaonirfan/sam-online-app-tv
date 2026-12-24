@@ -5,7 +5,15 @@ export const hasAvplay = () => typeof webapis !== 'undefined' && !!webapis.avpla
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
 
 export class AvplayBackend {
-  constructor(cb) { this.cb = cb; this.av = webapis.avplay; this.gen = 0; this.seeking = false; }
+  constructor(cb) { this.cb = cb; this.av = webapis.avplay; this.gen = 0; this.seeking = false; this.surface(); }
+
+  /** The element Samsung's player shows its picture through. */
+  surface() {
+    if (typeof document === 'undefined') return;
+    this.el = document.createElement('object');
+    this.el.setAttribute('type', 'application/avplayer');
+    document.body.insertBefore(this.el, document.body.firstChild);
+  }
 
   open(url, startMs) {
     const gen = ++this.gen, av = this.av, live = () => gen === this.gen;
@@ -69,7 +77,11 @@ export class AvplayBackend {
 
   suspend() { quiet(() => this.av.suspend()); }
   restore() { quiet(() => this.av.restore()); }
-  close() { this.gen++; quiet(() => this.av.stop()); quiet(() => this.av.close()); }
+  close() {
+    this.gen++;
+    quiet(() => this.av.stop()); quiet(() => this.av.close());
+    if (this.el) { this.el.parentNode.removeChild(this.el); this.el = null; }
+  }
 }
 
 export class Html5Backend {

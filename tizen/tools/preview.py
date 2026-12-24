@@ -107,7 +107,7 @@ try:
         key("ok"); page.wait_for_timeout(900); check("series page", "2 Seasons" in text(".meta"), text(".meta")); shot("09-series")
         key("down", "right", "ok"); page.wait_for_timeout(500); check("season 2 chosen", "Season 2" in text(".chip.selected"), text(".chip.selected"))
         key("left", "ok"); page.wait_for_timeout(500); key("down", "down"); check("episode list", "S01 · E02" in focus(), focus()); shot("10-episodes")
-        key("ok"); wait("document.body.classList.contains('playing')&&document.querySelector('video').currentTime>0.5"); shot("11-player")
+        key("ok"); wait("document.documentElement.classList.contains('playing')&&document.querySelector('video').currentTime>0.5"); shot("11-player")
         check("player title", "Breaking Bad" in text(".pseries"), text(".pseries"))
         key("right", "right", "right"); check("next episode button", True); key("up"); key("right", "right", wait=80); page.wait_for_timeout(1200)
         t = page.evaluate("document.querySelector('video').currentTime"); check("two taps seek 20 s", 19 < t < 30, t)
@@ -117,7 +117,7 @@ try:
         key("down", "ok"); page.wait_for_timeout(2500); check("online results", "downloads" in text(".opt"), text(".modal")); shot("13-online")
         key("ok"); page.wait_for_timeout(1800); check("login needed to download", "Log in" in text(".dialog"), text(".dialog"))
         key("ok"); page.evaluate("document.querySelector('video').currentTime=600"); page.wait_for_timeout(5400)
-        while page.evaluate("document.body.classList.contains('playing')"): key("back")
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
         page.wait_for_timeout(500); check("resume offered", "Resume" in text(".btn") and "left" in text(".leftover"), text(".btn")); 
         key("up", "up", "up", "up"); shot("14-resume")
         key("ok"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>595"); check("resumed", "Resumed from" in text(".resumed")); 
@@ -161,6 +161,21 @@ try:
         page.add_init_script("SAM_PREVIEW.categories.forEach(c=>c.url=c.url.replace(/:\\d+/,':9'));indexedDB.deleteDatabase('samonline');localStorage.clear()")
         page.reload(); wait("document.querySelector('.center.error')", 15000); key("ok", "ok", wait=1500)
         check("one retry screen", page.evaluate("document.querySelectorAll('.center.error').length") == 1 and focus() == "Try again", focus()); shot("25-offline")
+        # Samsung path: AVPlay draws on a plane *behind* the page, so every pixel over the video must be see-through.
+        tv = ctx.new_page(); tv.on("pageerror", lambda e: errors.append(str(e)))
+        tv.add_init_script("window.SAM_PREVIEW=" + json.dumps(PREVIEW) + """;(()=>{let st='NONE';window.webapis={avplay:{getState:()=>st,open(){st='IDLE'},close(){st='NONE'},stop(){st='IDLE'},
+          setListener(){},setDisplayRect(...a){window.rect=a;window.objAtRect=!!document.querySelector('object[type="application/avplayer"]')},setDisplayMethod(){},prepareAsync(ok){setTimeout(()=>{st='READY';ok()},50)},
+          play(){st='PLAYING'},pause(){st='PAUSED'},seekTo(t,ok){setTimeout(ok,20)},getCurrentTime:()=>60000,getDuration:()=>5400000,getTotalTrackInfo:()=>[],getCurrentStreamInfo:()=>[],suspend(){},restore(){}}}})()""")
+        tv.goto(app); tv.wait_for_function("document.querySelectorAll('.home .card').length>12"); tv.wait_for_timeout(1500)
+        press = lambda c: tv.evaluate("c=>{for(const t of ['keydown','keyup']){const e=new Event(t,{bubbles:true,cancelable:true});e.keyCode=c;document.body.dispatchEvent(e)}}", c)
+        press(13); tv.wait_for_function("document.documentElement.classList.contains('playing')"); tv.wait_for_timeout(6800)
+        tv.add_style_tag(content="object{visibility:hidden}")  # desktop Chrome paints a missing-plugin box there; a TV shows the video
+        tv.screenshot(path=str(OUT / "26-avplay.png"), omit_background=True)
+        im = Image.open(OUT / "26-avplay.png").convert("RGBA"); lo, hi = im.getchannel("A").getextrema()
+        check("page is see-through over the video", hi == 0, f"alpha {lo}-{hi}, centre {im.getpixel((960, 540))}")
+        check("AVPlay surface exists before it is used", tv.evaluate("window.objAtRect") and tv.evaluate("window.rect.join()") == "0,0,1920,1080")
+        press(10009); tv.wait_for_timeout(200); press(10009); tv.wait_for_timeout(600)
+        check("page is solid again after the player", tv.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(11, 11, 15)" and not tv.evaluate("!!document.querySelector('object')")); tv.close()
         check("no script errors", not errors, errors[:3]); ctx.close()
 finally:
     mock.terminate()
