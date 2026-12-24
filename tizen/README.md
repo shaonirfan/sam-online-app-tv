@@ -22,6 +22,7 @@ Install a newer version the same way; My List and progress stay as long as the o
 ## Different from the Android app
 
 - No downloads: Samsung gives web apps too little storage for films.
+- Subtitles inside MKV files are read by the app itself (SRT, ASS, WebVTT). Picture subtitles (PGS, VobSub) can't be shown; search online instead.
 - No playback-speed menu: Samsung's player has no 0.5x-2x speeds.
 - Formats depend on the TV. Many models from 2018 on have no DTS sound.
 - Settings shows when a new version exists, but it has to be installed as above.

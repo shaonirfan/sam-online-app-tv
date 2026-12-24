@@ -21,7 +21,7 @@ export function language(code) {
 }
 
 const CODECS = [[/^(mp4a|aac)/i, 'AAC'], [/^(e-?ac-?3|ec-?3)/i, 'Dolby Digital+'], [/^(a[c_]?-?3|ac-?3|dolby)/i, 'Dolby Digital'], [/^(true|mlp)/i, 'TrueHD'], [/^dts/i, 'DTS'], [/^opus/i, 'Opus'], [/^(vorb)/i, 'Vorbis'], [/^fl?ac/i, 'FLAC'], [/^(mp3|mpga|\.mp3)/i, 'MP3']];
-const TEXTS = [[/(ass|ssa)/i, 'ASS'], [/(srt|subrip|utf-?8|tx3g|text)/i, 'SRT'], [/vtt/i, 'VTT'], [/(pgs|hdmv)/i, 'PGS'], [/(vob|dvd)/i, 'VobSub']];
+const TEXTS = [[/(ass|ssa)/i, 'ASS'], [/vtt/i, 'VTT'], [/(srt|subrip|utf-?8|tx3g|text)/i, 'SRT'], [/(pgs|hdmv)/i, 'PGS'], [/(vob|dvd)/i, 'VobSub']];
 const pick = (table, v) => { const r = table.filter((p) => p[0].test(v || ''))[0]; return r ? r[1] : null; };
 
 export function trackLabel(t) {
@@ -33,6 +33,7 @@ export function trackLabel(t) {
     const ch = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' }[t.channels] || (t.channels ? t.channels + ' ch' : null);
     if (ch) parts.push(ch);
   }
+  if (t.forced && !/forced/i.test(name)) parts.push('Forced');
   const c = pick(t.type === 'AUDIO' ? CODECS : TEXTS, t.codec);
   if (c) parts.push(c);
   return parts.join(' · ') || (t.type === 'AUDIO' ? 'Audio' : 'Subtitle');

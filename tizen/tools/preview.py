@@ -23,6 +23,7 @@ for i in range(130):
     y = rnd.choice([2023, 2024]); t = f"{A[i % 12]} {B[(i * 5 + i // 12) % 12]} ({y})"
     d = FLIX / "DHAKA-FLIX-7/English Movies" / f"({y}) 1080p" / t; d.mkdir(parents=True, exist_ok=True)
     (d / (t.replace(" ", ".") + ".1080p.mp4")).write_bytes(b"x"); (d / "poster.jpg").write_bytes(b"x")
+inner = FLIX / "DHAKA-FLIX-7/English Movies/(2024) 1080p/Embedded Movie (2024)/Embedded.Movie.2024.1080p.mkv"
 video = FLIX.parent / "v.mp4"
 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "gradients=s=640x360:r=2:d=1200:speed=0.02", "-f", "lavfi", "-i", "sine=f=220:d=1200",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "4", "-c:a", "aac", "-b:a", "24k", "-movflags", "+faststart", video], check=True)
@@ -37,6 +38,12 @@ for f in FLIX.rglob("*"):
         im.save(f, "JPEG")
     elif f.suffix in (".mkv", ".mp4"): f.write_bytes(data)
     elif f.suffix == ".srt": f.write_text("".join(f"{i+1}\n00:{i*4//60:02d}:{i*4%60:02d},000 --> 00:{i*4//60:02d}:{i*4%60+3:02d},900\nSubtitle line {i+1}\nsecond row\n\n" for i in range(290)))
+
+# One film with two text tracks inside the MKV and no subtitle files beside it.
+inner.parent.mkdir(parents=True); srt = FLIX.parent / "in.srt"
+srt.write_text("".join(f"{i+1}\n00:{i*4//60:02d}:{i*4%60:02d},000 --> 00:{i*4//60:02d}:{i*4%60+3:02d},900\nInside line {i+1}\n\n" for i in range(290)))
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", video, "-i", srt, "-i", srt, "-map", "0", "-map", "1", "-map", "2", "-c:v", "copy", "-c:a", "copy", "-c:s:0", "ass", "-c:s:1", "srt",
+                "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=MoviesMod.org", inner], check=True)
 
 class H(http.server.SimpleHTTPRequestHandler):
     """Directory listings + byte ranges."""
@@ -154,6 +161,12 @@ try:
         for ch in "dune": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
         wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(400); key("right", "right", "right", "right", "right", "right", "play"); 
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(900); check("folder subtitles on", "Subtitle line" in text(".subs"), text(".subs")); shot("23-subs")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); key("left", "up", "up", "ok")
+        for ch in "embedded": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(500); key("right", "right", "right", "right", "right", "right", "play")
+        wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); check("subtitles inside the MKV on by themselves", "Inside line" in text(".subs"), text(".subs"))
+        page.evaluate("document.querySelector('video').currentTime=802"); page.wait_for_timeout(1500); check("right line after a jump", "Inside line 201" in text(".subs"), text(".subs"))
+        key("cc"); page.wait_for_timeout(300); check("inside tracks in the menu", "Japanese · ASS|English · SRT" in text(".opt"), text(".opt")); shot("27-inside"); key("up", "ok"); page.wait_for_timeout(1500); check("switching to the other track", "Inside line" in text(".subs"), text(".subs"))
         # Server gone for one file: a clear message instead of a black screen.
         page.evaluate("document.querySelector('video').src='http://127.0.0.1:9/x.mp4'"); page.wait_for_timeout(700); check("error screen", "Playback problem" in text(".pfail"), text(".pfail")); shot("24-error")
         key("back", "back", "back")

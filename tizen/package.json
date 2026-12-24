@@ -1,6 +1,6 @@
 {
   "name": "sam-online-tizen",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "SAM Online TV for Samsung (Tizen) smart TVs",
@@ -9,6 +9,7 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "esbuild": "0.25.0"
+    "esbuild": "0.25.0",
+    "fflate": "^0.8.4"
   }
 }

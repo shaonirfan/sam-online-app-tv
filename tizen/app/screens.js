@@ -548,7 +548,7 @@ export class SettingsScreen {
       { title: 'Rebuild search index', sub: ix.building ? 'Indexing… ' + ix.count + ' titles' : ix.count + ' titles · last built ' + built, go: () => { search.rebuild(); toast('Rebuilding the search index in the background'); } },
       { title: 'Refresh library & posters', sub: 'Clears saved listings and posters (' + store.posterCount() + ' posters saved)', go: () => { scraper.clearListings(); store.clearPosters(); clearPosterMemory(); toast('Caches cleared'); } },
       { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · install the new one from your computer or phone, the same way as before' : 'Version ' + version + ' · ' + (!u ? 'press OK to check for a new version' : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => this.check() },
-      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.'), [{ label: 'Close', icon: 'close' }]) },
+      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : ''), [{ label: 'Close', icon: 'close' }]) },
     ]);
   }
   async check() {

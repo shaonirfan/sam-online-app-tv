@@ -4,6 +4,7 @@
  */
 import { AvplayBackend, Html5Backend, hasAvplay } from '../src/backends.js';
 import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../src/subtitles.js';
+import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
 import { siblingsPlan } from '../src/catalog.js';
 import { normalize } from '../src/names.js';
@@ -13,7 +14,7 @@ import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, 
 
 /* global webapis */
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
-export const lastError = { text: '' };
+export const lastError = { text: '', subs: '' }; // shown under Settings > About this TV
 
 export function explainError(code) {
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
@@ -72,6 +73,7 @@ export class PlayerScreen {
   destroy() {
     this.save();
     this.dead = true;
+    this.closeStream();
     clearInterval(this.ticker); clearInterval(this.countdown); clearTimeout(this.seekTimer);
     document.removeEventListener('visibilitychange', this.vis);
     this.backend.close();
@@ -93,7 +95,7 @@ export class PlayerScreen {
     this.save();
     const gen = (this.gen = (this.gen || 0) + 1);
     this.index = index; this.ready = false; this.ended = false; this.error = null;
-    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.pending = null; this.scrub = null;
+    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.mkv = null; this.closeStream(); this.pending = null; this.scrub = null;
     this.subs.textContent = ''; this.fail.className = 'pfail'; this.hideUpNext();
     this.setBuffering(true);
     this.focusBar = false; this.row.items = []; this.row.cur = this.index > 0 ? 2 : 1; // play / pause
@@ -108,6 +110,8 @@ export class PlayerScreen {
     const url = this.item.url;
     this.backend.open(url, start || 0);
     // Subtitles load alongside the video: a slow folder never delays the start.
+    this.inside = undefined;
+    this.readInside(url, gen);
     const [saved, folder] = await Promise.all([online.cachedOnline(url), findSubtitles(url)]);
     if (gen !== this.gen || this.dead) return;
     this.folderSubs = folder;
@@ -115,6 +119,21 @@ export class PlayerScreen {
     this.subsKnown = gen;
     this.autoSubtitle();
   }
+
+  /** Subtitle tracks inside the file. MKVs are read by the app itself; other files rely on AVPlay's list. */
+  async readInside(url, gen) {
+    let f = null;
+    lastError.subs = '';
+    if (!/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url)) {
+      try { f = await openMkv(url); } catch (e) { lastError.subs = 'MKV: ' + e.message; }
+    }
+    if (gen !== this.gen || this.dead) return;
+    this.mkv = f;
+    this.inside = gen; // known now, whatever the result
+    if (f) lastError.subs = f.tracks.length + ' subtitle tracks in file' + f.tracks.slice(0, 4).map((t) => ' · ' + t.lang + ' ' + t.codec.replace(/^S_/, '') + ' ' + (f.lines[t.num] || []).length).join('');
+    this.autoSubtitle();
+  }
+  closeStream() { if (this.stream) this.stream.close(); this.stream = null; }
 
   onReady() {
     this.ready = true;
@@ -190,6 +209,10 @@ export class PlayerScreen {
   tick() {
     if (this.dead) return;
     if (this.ready) { this.lastPos = this.position(); this.dur = this.backend.duration() || this.dur; }
+    if (this.stream && this.ready) {
+      this.stream.at(this.position() - this.offset);
+      if (this.stream.error) lastError.subs = 'MKV lines: ' + this.stream.error.message;
+    }
     if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
     const playing = this.isPlaying();
     if (playing !== this.wasPlaying) { this.wasPlaying = playing; if (!playing) this.save(); this.paint(); }
@@ -274,16 +297,23 @@ export class PlayerScreen {
     if (!want) return;
     const f = this.folderSubs.filter((s) => s.lang === want)[0] || (want === 'en' && this.folderSubs.filter((s) => s.lang === 'und')[0]);
     if (f) { if (this.sub.src !== f) this.pick({ kind: 'file', src: f }); return; }
-    if (this.readyGen !== this.gen) return;
-    const t = this.textTracks().filter((x) => language(x.lang) === language(want))[0];
-    if (t) this.pick({ kind: 'emb', index: t.index, track: t });
+    if (this.readyGen !== this.gen || this.inside !== this.gen || this.sub.kind !== 'off') return;
+    const same = (l) => language(l) === language(want), all = this.textTracks();
+    const t = this.mkv ? bestTrack(all, same) || (want === 'en' ? bestTrack(all, (l) => !language(l)) : null) : all.filter((x) => same(x.lang))[0];
+    if (t) this.pickInside(t);
   }
-  textTracks() { return this.ready ? this.backend.tracks().filter((t) => t.type === 'TEXT') : []; }
+  pickInside(t, byUser) {
+    if (this.mkv && !(t.text && new MkvSubtitles(this.mkv, t).usable)) { toast("Picture subtitles (" + trackLabel(t) + ") can't be shown on this TV. Try Search online.", 5000); return; }
+    this.pick({ kind: this.mkv ? 'mkv' : 'emb', index: t.index, track: t }, byUser);
+  }
+  textTracks() { return this.mkv ? this.mkv.tracks : this.ready ? this.backend.tracks().filter((t) => t.type === 'TEXT') : []; }
 
   async pick(choice, byUser) {
     if (byUser) this.subPicked = this.gen;
     this.sub = choice; this.cues = null; this.offset = 0;
     this.drawSub('');
+    this.closeStream();
+    if (choice.kind === 'mkv') { this.stream = new MkvSubtitles(this.mkv, choice.track); this.cues = this.stream.cues; }
     if (choice.kind === 'emb') this.selectTrack(choice.track);
     if (choice.kind === 'online') { this.cues = parseSubtitle(this.onlineSub.text); this.offset = this.onlineSub.offset || 0; }
     if (choice.kind === 'file') {
@@ -306,7 +336,7 @@ export class PlayerScreen {
     const tracks = [];
     if (this.onlineSub) tracks.push({ label: 'English (OpenSubtitles)', selected: s.kind === 'online', go: () => this.pick({ kind: 'online' }, true) });
     this.folderSubs.forEach((f) => tracks.push({ label: f.label, selected: s.src === f, go: () => this.pick({ kind: 'file', src: f }, true) }));
-    this.textTracks().forEach((t) => tracks.push({ label: trackLabel(t), selected: s.kind === 'emb' && s.index === t.index, go: () => this.pick({ kind: 'emb', index: t.index, track: t }, true) }));
+    this.textTracks().forEach((t) => tracks.push({ label: trackLabel(t), selected: (s.kind === 'emb' || s.kind === 'mkv') && s.index === t.index, go: () => this.pickInside(t, true) }));
     const labels = disambiguate(tracks.map((t) => t.label));
     tracks.forEach((t, i) => { t.label = labels[i]; opts.push(t); });
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
