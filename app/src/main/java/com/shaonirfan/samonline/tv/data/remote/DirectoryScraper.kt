@@ -112,7 +112,7 @@ object DirectoryScraper {
 
     private suspend fun fetch(base: String, timeoutMs: Int): Result<List<RemoteEntry>> =
         withContext(Dispatchers.IO) {
-            val host = URL(base).host
+            val host = URL(base).authority
             runCatching {
                 val doc = network.withPermit {
                     if (System.currentTimeMillis() < (down[host] ?: 0L)) throw java.io.IOException("Can't reach the server")
