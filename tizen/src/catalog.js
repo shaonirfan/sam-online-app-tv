@@ -139,7 +139,7 @@ const toEpisodes = (videos, series) => videos.map((e, i) => ({ title: series ? e
 
 /** {kind:'grid', items} or {kind:'title', item, seasons, files, isSeries}. cacheOnly = saved listings, no network. */
 export async function loadFolder(url, title, posterHint, cacheOnly) {
-  const folder = folderUrl(url), opt = { cacheOnly };
+  const folder = folderUrl(url), opt = { cacheOnly, force: !cacheOnly };
   const merged = mergedAt(folder), cat = merged ? null : sourceFor(folder);
   const entries = merged ? await listMerged(merged.cat, merged.group, opt) : await list(folder, opt);
   const videos = videosOf(entries), folders = entries.filter(isFolder);
@@ -168,7 +168,7 @@ export async function loadFolder(url, title, posterHint, cacheOnly) {
 }
 
 export async function episodes(season, cacheOnly) {
-  return toEpisodes(videosOf(await list(season.url, { cacheOnly })), true);
+  return toEpisodes(videosOf(await list(season.url, { cacheOnly, force: !cacheOnly })), true);
 }
 
 export async function related(url) {

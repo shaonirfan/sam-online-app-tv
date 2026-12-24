@@ -1,7 +1,7 @@
 /** The same movie or series on both servers (or in two qualities) shown once, with all its copies known. */
 import { decode, folderUrl, lastSegment, naturalCompare, sortBy, titleKey } from './names.js';
 import { mergedUrl, serverName, sourceFor } from './servers.js';
-import { isFolder, list } from './scraper.js';
+import { gather, isFolder, list } from './scraper.js';
 
 const known = {}; // key -> {url: raw folder name}
 const keyOf = (name, isSeries) => { const k = titleKey(name); return k ? (isSeries ? 's|' : 'm|') + k : null; };
@@ -67,17 +67,14 @@ async function flat(src, opt) {
   const parts = await Promise.all(top.map((e) => (GROUP.test(decode(e.name)) ? list(e.url, opt).then((l) => l.filter(isFolder), () => []) : [e])));
   return [].concat.apply([], parts);
 }
-const settle = async (jobs) => {
-  let error = null;
-  const parts = (await Promise.all(jobs.map((j) => j.catch((e) => { error = e; return null; })))).filter(Boolean);
-  if (!parts.length) throw error || new Error("Can't reach the server");
-  return [].concat.apply([], parts);
-};
+const flatten = (parts) => [].concat.apply([], parts);
+const onlyFolders = (url, opt) => list(url, opt).then((l) => l.filter(isFolder));
+const both = (items, fn, opt) => gather(items.map((x) => ({ now: () => fn(x, opt), saved: () => fn(x, { cacheOnly: true }) }))).then(flatten);
 
 /** Entries of a merged category (shelves for movies, titles for series) or of one shelf. */
 export async function listMerged(cat, group, opt) {
-  if (cat.isSeries) return settle(cat.members.map((m) => flat(m, opt)));
-  const tops = await settle(cat.members.map((m) => list(m.url, opt).then((l) => l.filter(isFolder))));
+  if (cat.isSeries) return both(cat.members, flat, opt);
+  const tops = await both(cat.members.map((m) => m.url), onlyFolders, opt);
   const shelves = {}, out = [];
   tops.forEach((e) => {
     const label = shelfOf(e.name);
@@ -88,7 +85,7 @@ export async function listMerged(cat, group, opt) {
   });
   if (group) {
     if (!shelves[group]) throw new Error('This folder is no longer on the servers');
-    return (await settle(shelves[group].parts.map((u) => list(u, opt)))).filter(isFolder);
+    return both(shelves[group].parts, onlyFolders, opt);
   }
   return out.map((e) => (e.parts ? Object.assign(e, { url: mergedUrl(cat.id, e.name) }) : e));
 }

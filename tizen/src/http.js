@@ -52,7 +52,8 @@ export function limiter(n) {
     const done = () => { active--; next(); };
     Promise.resolve().then(job.fn).then((v) => { done(); job.resolve(v); }, (e) => { done(); job.reject(e); });
   };
-  return (fn) => new Promise((resolve, reject) => { waiting.push({ fn, resolve, reject }); next(); });
+  /** first: ahead of everything that is waiting (something the person just opened). */
+  return (fn, first) => new Promise((resolve, reject) => { waiting[first ? 'unshift' : 'push']({ fn, resolve, reject }); next(); });
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

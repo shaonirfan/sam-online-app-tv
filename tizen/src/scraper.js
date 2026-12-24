@@ -2,7 +2,7 @@
  * Reads autoindex / h5ai folder listings (port of DirectoryScraper.kt). A single regex pass
  * instead of DOMParser: folders can hold thousands of links and TV CPUs are slow.
  */
-import { HttpError, getText, limiter } from './http.js';
+import { HttpError, getText, limiter, sleep } from './http.js';
 import { decode, folderUrl, sortBy } from './names.js';
 import { rootsOf } from './servers.js';
 import { idbGet, idbSet, idbClear } from './store.js';
@@ -18,7 +18,7 @@ const TTL = 10 * 60 * 1000;
 let memory = {};
 const network = limiter(8);
 const inflight = {};
-const down = {}; // host -> don't ask again before
+const down = {}; // host -> {n: failures in a row, until: background requests pause until}
 const merge = (parts) => (parts.length === 1 ? parts[0] : sortBy([].concat.apply([], parts), (a, b) => (isFolder(b) - isFolder(a)) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0)));
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -81,6 +81,22 @@ export function parseListing(html, base) {
   return sortBy(out, (a, b) => (isFolder(b) - isFolder(a)) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
 }
 
+/**
+ * Joins lists from several servers. Once one has answered, the others get 5 more seconds; a slower one
+ * is represented by its saved copy. jobs: [{now: () -> Promise(list), saved: () -> Promise(list)}]
+ */
+export async function gather(jobs) {
+  let error = null, answered;
+  const first = new Promise((r) => { answered = r; }), LATE = {};
+  const parts = await Promise.all(jobs.map((j) => {
+    const run = j.now().then((l) => { answered(); return l; }, (e) => { error = e; return null; });
+    return Promise.race([run, first.then(() => sleep(5000)).then(() => LATE)]).then((v) => (v === LATE ? j.saved().catch(() => null) : v));
+  }));
+  const good = parts.filter(Boolean);
+  if (!good.length) throw error || new HttpError("Can't reach the server");
+  return good;
+}
+
 /** The saved listing of any age (memory, then disk), or null. No network. */
 export async function saved(url) {
   const base = folderUrl(url), roots = rootsOf(base);
@@ -108,38 +124,51 @@ export async function list(url, opt) {
   // A category on several servers reads as one folder; servers that don't answer are left out.
   const roots = rootsOf(base);
   if (roots) {
-    let error = null;
-    const parts = (await Promise.all(roots.map((r) => list(r, opt).catch((e) => { error = e; return null; })))).filter(Boolean);
-    if (!parts.length) throw error;
-    return merge(parts);
+    return merge(await gather(roots.map((r) => ({ now: () => list(r, opt), saved: () => saved(r) }))));
   }
   const hit = memory[base];
   if (hit && Date.now() - hit.at < TTL) return hit.entries;
-  if (!inflight[base]) {
+  // What the person opens is always really asked, ahead of background work, and once more if the line drops.
+  if (opt.force) {
+    const ask = () => fetchList(base, Object.assign({}, opt, { timeout: opt.timeout || 15000 }));
+    try { return await ask().catch((e) => { if (e.status) throw e; return sleep(700).then(ask); }); } catch (e) {
+      const s = await saved(base);
+      if (s) return s;
+      throw e;
+    }
+  }
+  try { return await fetchList(base, opt); } catch (e) {
+    const s = await saved(base);
+    if (s) return s;
+    throw e;
+  }
+}
+
+function fetchList(base, opt) {
+  const id = (opt.force ? '!' : '') + base; // never wait behind a queued background request
+  if (!inflight[id]) {
     const host = base.split('/')[2];
-    inflight[base] = network(() => {
-      // A server that just timed out isn't asked again for a minute, so it can't hold up the others.
-      if (Date.now() < (down[host] || 0)) throw new HttpError("Can't reach the server");
+    inflight[id] = network(() => {
+      // Three failures in a row: background work leaves the server alone for a minute, so it can't hold up the others.
+      if (!opt.force && down[host] && Date.now() < down[host].until) throw new HttpError("Can't reach the server");
       return getText(base, opt.timeout || 15000);
-    }).then((html) => {
-      delete inflight[base];
+    }, opt.force).then((html) => {
+      delete inflight[id];
       delete down[host];
       const entries = parseListing(html, base), at = Date.now();
       memory[base] = { at, entries };
       idbSet('listings', base, { at, entries });
       return entries;
     }, (e) => {
-      delete inflight[base];
-      if (!e.status && !down[host]) down[host] = Date.now() + 60000;
-      else if (Date.now() > (down[host] || 0)) delete down[host];
+      delete inflight[id];
+      if (!e.status) {
+        const d = (down[host] = down[host] || { n: 0, until: 0 });
+        if (Date.now() >= d.until && ++d.n >= 3) d.until = Date.now() + 60000;
+      }
       throw e;
     });
   }
-  try { return await inflight[base]; } catch (e) {
-    const s = await saved(base);
-    if (s) return s;
-    throw e;
-  }
+  return inflight[id];
 }
 
 export const listOrEmpty = (url, opt) => list(url, opt).catch(() => []);

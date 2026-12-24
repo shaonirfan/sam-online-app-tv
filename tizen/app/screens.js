@@ -1,7 +1,7 @@
 /** Home, Search, Categories, My List, Settings and the folder / title screens. */
-import { categories } from '../src/servers.js';
+import { categories, mergedAt, serverName } from '../src/servers.js';
 import { decode, displayTitle, folderUrl, lastSegment, year } from '../src/names.js';
-import { limiter } from '../src/http.js';
+import { HttpError, limiter } from '../src/http.js';
 import * as catalog from '../src/catalog.js';
 import * as scraper from '../src/scraper.js';
 import * as search from '../src/search.js';
@@ -380,9 +380,21 @@ export class FolderScreen {
       if (!this.dead && it === this.item && JSON.stringify(fresh) !== JSON.stringify(saved)) this.apply(fresh);
     } catch (e) {
       if (saved || this.dead || it !== this.item) return;
+      // The other server may have it too.
+      for (const v of catalog.versionsOf(this.url, it.title).filter((x) => x.url !== this.url)) {
+        const c = await catalog.loadFolder(v.url, v.title, it.poster).catch(() => null);
+        if (this.dead || it !== this.item) return;
+        if (!c || c.kind !== 'title') continue;
+        toast(serverName(it.url) + " isn't answering. Opened from " + v.server + '.', 4000);
+        this.item = { title: v.title, url: v.url, poster: c.item.poster || it.poster };
+        this.url = v.url;
+        this.apply(c);
+        return;
+      }
       this.el.textContent = '';
       this.kind = null;
-      const err = errorState(e.message || "Couldn't open this folder", () => { this.err = null; this.wait(); this.load(); });
+      const who = mergedAt(folderUrl(it.url)) ? 'The servers' : serverName(it.url);
+      const err = errorState(e.status === 404 ? 'This folder is no longer on ' + who + '.' : e.status || !(e instanceof HttpError) ? who + ': ' + (e.message || "couldn't open this folder") : who + (who === 'The servers' ? " aren't answering right now." : " isn't answering right now."), () => { this.err = null; this.wait(); this.load(); });
       this.err = err.row;
       this.el.appendChild(err.el);
       if (this.active) this.err.focus();
