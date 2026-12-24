@@ -56,5 +56,8 @@
     "portable": {
       "artifactName": "SAM-Online-TV-Windows-Portable-v${version}.exe"
     }
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
   }
 }

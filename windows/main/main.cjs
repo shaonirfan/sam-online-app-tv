@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Mpv, findMpv } = require('./mpv.cjs');
+const { raise } = require('./stack.cjs');
 const pot = require('./potplayer.cjs');
 const update = require('./update.cjs');
 
@@ -22,12 +23,15 @@ const state = {};
 const remember = () => { try { fs.writeFileSync(file(), JSON.stringify(state)); } catch (e) { /* not worth stopping for */ } };
 const send = (name, data) => { if (ui && !ui.isDestroyed()) ui.webContents.send(name, data); };
 
+const onTop = () => { if (host && !host.isDestroyed()) { const id = host.getNativeWindowHandle(); if (id.length >= 8) raise(Number(id.readBigInt64LE())); } };
+
 /** The pages are laid out for 1920x1080 and zoomed to whatever the window is. */
 function fit() {
   if (!host || host.isDestroyed() || ui.isDestroyed() || host.isMinimized()) return;
   const b = host.getContentBounds();
   if (b.width < 50 || b.height < 50) return;
   ui.setBounds(b);
+  onTop();
   ui.webContents.setZoomFactor(Math.max(0.25, Math.min(b.width / 1920, b.height / 1080)));
   if (!host.isFullScreen() && !host.isMaximized()) state.bounds = host.getBounds();
   state.maximized = host.isMaximized();
@@ -70,7 +74,10 @@ function create() {
   ui.on('close', (e) => { if (host) { e.preventDefault(); host.close(); } });
 
   const id = host.getNativeWindowHandle();
-  mpv = new Mpv(findMpv(process.resourcesPath), id.length >= 8 ? id.readBigUInt64LE().toString() : String(id.readUInt32LE()), (e) => send('mpv', e));
+  mpv = new Mpv(findMpv(process.resourcesPath), id.length >= 8 ? id.readBigUInt64LE().toString() : String(id.readUInt32LE()), (e) => {
+    if (/^(idle|start-file|file-loaded|video-reconfig|playback-restart)$/.test(e.event)) onTop();
+    send('mpv', e);
+  });
 }
 
 const COMMANDS = { loadfile: 1, stop: 1, seek: 1, set_property: 1, get_property: 1 };
