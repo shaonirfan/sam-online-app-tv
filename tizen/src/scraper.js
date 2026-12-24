@@ -2,8 +2,9 @@
  * Reads autoindex / h5ai folder listings (port of DirectoryScraper.kt). A single regex pass
  * instead of DOMParser: folders can hold thousands of links and TV CPUs are slow.
  */
-import { getText, limiter } from './http.js';
+import { HttpError, getText, limiter } from './http.js';
 import { decode, folderUrl, sortBy } from './names.js';
+import { rootsOf } from './servers.js';
 import { idbGet, idbSet, idbClear } from './store.js';
 
 const VIDEO = /\.(mp4|mkv|avi|mov|webm|m4v|ts|flv|wmv)$/i;
@@ -17,6 +18,8 @@ const TTL = 10 * 60 * 1000;
 let memory = {};
 const network = limiter(8);
 const inflight = {};
+const down = {}; // host -> don't ask again before
+const merge = (parts) => (parts.length === 1 ? parts[0] : sortBy([].concat.apply([], parts), (a, b) => (isFolder(b) - isFolder(a)) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0)));
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const unescapeHtml = (s) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => {
@@ -80,7 +83,11 @@ export function parseListing(html, base) {
 
 /** The saved listing of any age (memory, then disk), or null. No network. */
 export async function saved(url) {
-  const base = folderUrl(url);
+  const base = folderUrl(url), roots = rootsOf(base);
+  if (roots) {
+    const parts = (await Promise.all(roots.map(saved))).filter(Boolean);
+    return parts.length ? merge(parts) : null;
+  }
   if (memory[base]) return memory[base].entries;
   const d = await idbGet('listings', base);
   return d ? d.entries : null;
@@ -98,16 +105,35 @@ export async function list(url, opt) {
     if (!s) throw new Error('Not saved yet');
     return s;
   }
+  // A category on several servers reads as one folder; servers that don't answer are left out.
+  const roots = rootsOf(base);
+  if (roots) {
+    let error = null;
+    const parts = (await Promise.all(roots.map((r) => list(r, opt).catch((e) => { error = e; return null; })))).filter(Boolean);
+    if (!parts.length) throw error;
+    return merge(parts);
+  }
   const hit = memory[base];
   if (hit && Date.now() - hit.at < TTL) return hit.entries;
   if (!inflight[base]) {
-    inflight[base] = network(() => getText(base, opt.timeout || 15000)).then((html) => {
+    const host = base.split('/')[2];
+    inflight[base] = network(() => {
+      // A server that just timed out isn't asked again for a minute, so it can't hold up the others.
+      if (Date.now() < (down[host] || 0)) throw new HttpError("Can't reach the server");
+      return getText(base, opt.timeout || 15000);
+    }).then((html) => {
       delete inflight[base];
+      delete down[host];
       const entries = parseListing(html, base), at = Date.now();
       memory[base] = { at, entries };
       idbSet('listings', base, { at, entries });
       return entries;
-    }, (e) => { delete inflight[base]; throw e; });
+    }, (e) => {
+      delete inflight[base];
+      if (!e.status && !down[host]) down[host] = Date.now() + 60000;
+      else if (Date.now() > (down[host] || 0)) delete down[host];
+      throw e;
+    });
   }
   try { return await inflight[base]; } catch (e) {
     const s = await saved(base);

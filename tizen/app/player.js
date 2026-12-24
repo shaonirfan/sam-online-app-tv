@@ -9,6 +9,7 @@ import * as online from '../src/opensubtitles.js';
 import { siblingsPlan } from '../src/catalog.js';
 import { normalize } from '../src/names.js';
 import * as store from '../src/store.js';
+import { decodePgs } from '../src/pgs.js';
 import { trackLabel, disambiguate, language } from '../src/tracks.js';
 import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, toast, topModal } from './ui.js';
 
@@ -42,11 +43,12 @@ export class PlayerScreen {
     this.row = new Row({ key: 'c', cls: 'pbuttons', pad: 0 });
     this.overlay = h('div', 'overlay', [this.top, h('div', 'pbottom', [h('div', 'times', [this.time, this.left]), this.bar, this.row.el])]);
     this.subs = h('div', 'subs');
+    this.pics = h('canvas', 'pics');
     this.spinner = loading('');
     this.note = h('div', 'resumed');
     this.upnext = h('div', 'upnext');
     this.fail = h('div', 'pfail');
-    this.el = h('div', 'screen player', [this.subs, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
+    this.el = h('div', 'screen player', [this.pics, this.subs, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
   }
 
   show() {
@@ -181,7 +183,7 @@ export class PlayerScreen {
     this.error = code;
     this.setBuffering(false);
     this.save();
-    this.cues = null; this.drawSub('');
+    this.cues = null; this.drawSub(''); this.closeStream(); this.drawPicture(null);
     this.failRow = new Row({ key: 'f', cls: 'buttons', pad: 0 });
     const at = this.lastPos || 0;
     this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), button('Back', 'prev', () => this.exit())]);
@@ -213,9 +215,10 @@ export class PlayerScreen {
     if (this.stream && this.ready) {
       this.stream.at(this.position() - this.offset);
       const s = this.stream;
-      this.subState = (s.indexed ? 'by index' : 'by reading ahead') + ', ' + s.cues.length + ' lines loaded' + (s.misread ? ', ' + s.misread + ' misread' : '') + (s.error ? ', error: ' + s.error.message : '');
+      this.subState = (s.indexed ? 'by index' : 'by reading ahead') + ', ' + (s.cues.length || s.pictures.length) + ' lines loaded' + (s.misread ? ', ' + s.misread + ' misread' : '') + (s.error ? ', error: ' + s.error.message : '');
       lastError.subs = this.subInfo + ' · track ' + s.t.num + ' ' + this.subState;
     }
+    this.drawPicture(this.stream && this.stream.t.picture ? this.stream.pictureAt(this.backend.time() - this.offset) : null);
     if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
     const playing = this.isPlaying();
     if (playing !== this.wasPlaying) { this.wasPlaying = playing; if (!playing) this.save(); this.paint(); }
@@ -282,6 +285,21 @@ export class PlayerScreen {
     this.fill.style.width = f * 100 + '%';
     this.thumb.style.left = f * 100 + '%';
   }
+  /** Blu-ray subtitles are full-frame pictures; the canvas is stretched over the screen. */
+  drawPicture(p) {
+    if (p === this.shownPic) return;
+    this.shownPic = p;
+    const c = this.pics;
+    let d = null;
+    try { d = p && decodePgs(p.data); } catch (e) { /* damaged picture: show nothing */ }
+    if (!d || !d.parts.length) { c.style.display = 'none'; return; }
+    c.width = d.width || 1920; c.height = d.height || 1080; // also clears it
+    const g = c.getContext('2d'), k = Math.min(1920 / c.width, 1080 / c.height);
+    d.parts.forEach((o) => { const im = g.createImageData(o.w, o.h); im.data.set(o.rgba); g.putImageData(im, o.x, o.y); });
+    c.style.width = c.width * k + 'px'; c.style.height = c.height * k + 'px';
+    c.style.left = (1920 - c.width * k) / 2 + 'px'; c.style.top = (1080 - c.height * k) / 2 + 'px';
+    c.style.display = '';
+  }
   drawSub(text) {
     if (text === this.subText) return;
     this.subText = text;
@@ -306,7 +324,7 @@ export class PlayerScreen {
     if (t) this.pickInside(t);
   }
   pickInside(t, byUser) {
-    if (this.mkv && !t.text) { toast("Picture subtitles (" + trackLabel(t) + ") can't be shown on this TV. Try Search online.", 5000); return; }
+    if (this.mkv && !t.text && !t.picture) { toast('This kind of subtitle (' + trackLabel(t) + ") can't be shown. Try Search online.", 5000); return; }
     this.pick({ kind: this.mkv ? 'mkv' : 'emb', index: t.index, track: t }, byUser);
     const s = this.stream;
     if (byUser && s) setTimeout(() => { if (s === this.stream && !this.dead && s.error) toast("Couldn't read these subtitles (" + s.error.message + '). Try Search online.', 5000); }, 9000);

@@ -1,6 +1,7 @@
 /** Home, Search, Categories, My List, Settings and the folder / title screens. */
 import { categories } from '../src/servers.js';
 import { decode, displayTitle, folderUrl, lastSegment, year } from '../src/names.js';
+import { limiter } from '../src/http.js';
 import * as catalog from '../src/catalog.js';
 import * as scraper from '../src/scraper.js';
 import * as search from '../src/search.js';
@@ -129,9 +130,9 @@ export class HomeScreen {
   }
   refresh() {
     if (this.failed) { this.el.removeChild(this.failed.el); this.failed = null; }
-    this.rows.forEach(async (r) => {
-      r.loading = true; r.failed = false;
-      this.fill(r);
+    const turn = limiter(9); // DHAKA-FLIX first, then CircleFTP as those finish
+    this.rows.forEach((r) => { r.loading = true; r.failed = false; this.fill(r); });
+    this.rows.forEach((r) => turn(async () => {
       const items = await catalog.categoryRow(r.cat).catch(() => []);
       r.loading = false;
       r.failed = !items.length;
@@ -144,7 +145,7 @@ export class HomeScreen {
         if (this.active) this.failed.row.focus();
       }
       if (this.active) this.stack.sync();
-    });
+    }));
   }
   /** Newest titles of each category, fixed once built so the slides don't jump. */
   buildHero() {
@@ -478,7 +479,10 @@ export class FolderScreen {
   pickSeason(i) {
     const s = this.content.seasons, season = s[i];
     this.season = i;
-    this.seasons.set(s.map((x, n) => Object.assign(chip(displayTitle(x.name) || x.name, () => this.pickSeason(n), n === i), { id: x.url })), this.seasons.items.length ? null : i);
+    const names = s.map((x) => displayTitle(x.name) || x.name);
+    // "Season 1 720p" and "Season 1 1080p" side by side keep their quality.
+    const label = (x, n) => { const q = /(2160p|1080p|720p|480p)/i.exec(x.name); return q && names.filter((m) => m === names[n]).length > 1 ? names[n] + ' · ' + q[0] : names[n]; };
+    this.seasons.set(s.map((x, n) => Object.assign(chip(label(x, n), () => this.pickSeason(n), n === i), { id: x.url })), this.seasons.items.length ? null : i);
     this.epTitle.textContent = 'Loading episodes…';
     this.setEpisodes([], true);
     const live = () => !this.dead && this.season === i;

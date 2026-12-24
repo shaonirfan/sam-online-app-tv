@@ -50,7 +50,7 @@ export function limiter(n) {
     active++;
     const job = waiting.shift();
     const done = () => { active--; next(); };
-    job.fn().then((v) => { done(); job.resolve(v); }, (e) => { done(); job.reject(e); });
+    Promise.resolve().then(job.fn).then((v) => { done(); job.resolve(v); }, (e) => { done(); job.reject(e); });
   };
   return (fn) => new Promise((resolve, reject) => { waiting.push({ fn, resolve, reject }); next(); });
 }

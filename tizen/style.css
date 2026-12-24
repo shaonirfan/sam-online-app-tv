@@ -212,6 +212,7 @@ canvas { display: block; }
 .cbtn.big { height: 120px; padding: 0 30px; border-radius: 60px; } .cbtn.push { margin-left: auto; }
 .cbtn:last-child { margin-right: 0; }
 .cbtn span { margin-left: 14px; } .cbtn.focus { background: #fff; color: #000; transform: scale(1.08); }
+.pics { position: absolute; }
 .subs { position: absolute; left: 160px; right: 160px; bottom: 86px; text-align: center; font-size: 60px; line-height: 76px; font-weight: 600; transition: bottom .15s; text-shadow: -3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 4px 0 #000, 0 -4px 0 #000, 4px 0 0 #000, -4px 0 0 #000; }
 .subs.up { bottom: 350px; }
 .resumed { position: absolute; right: 96px; top: 54px; padding: 20px 32px; border-radius: 16px; background: rgba(0,0,0,.7); font-size: 36px; font-weight: 600; opacity: 0; transition: opacity .2s; }

@@ -7,6 +7,7 @@ import { getPoster, idbGet, idbSet } from './store.js';
 
 const GROUP = /(★|\s[—–-]\s|^\(?\d{4}\)?(\s|$|-)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^[a-z0-9#]$|^(tv\s+)?(movies|series|collection|dubbed|1080p|720p|4k|hindi|english|bangla|korean|anime|cartoon)\b)/i;
 const DAY = 864e5;
+const sources = () => categories.map((c) => c.id).join();
 
 let entries = [], loading = null, building = null;
 export const state = { ready: false, building: false, count: 0, builtAt: 0 };
@@ -22,7 +23,7 @@ function entry(title, url, cat, isVideo) {
 export function load() {
   if (!loading) {
     loading = idbGet('kv', 'index').then((d) => {
-      if (d && d.v === 1) { entries = d.entries; notify({ ready: entries.length > 0, count: entries.length, builtAt: d.builtAt }); }
+      if (d && d.v === 1) { entries = d.entries; notify({ ready: entries.length > 0, count: entries.length, builtAt: d.src === sources() ? d.builtAt : 0 }); } // new sections: refresh soon
     });
   }
   return loading;
@@ -52,7 +53,8 @@ export function rebuild() {
         if (i && i % 150 === 0) await sleep(0); // keep the remote responsive on slow TVs
         if (e.type === 'folder') {
           const n = decode(e.name);
-          if ((GROUP.test(n) || n.length <= 2) && depth < 2) children.push(e.url);
+          const group = cat.circle ? cat.years && depth === 0 : (GROUP.test(n) || n.length <= 2) && depth < 2;
+          if (group) children.push(e.url);
           else fresh.push(entry(e.name, e.url, cat, false));
         } else if (e.type === 'video') fresh.push(entry(e.name, e.url, cat, true));
       }
@@ -65,7 +67,7 @@ export function rebuild() {
     if (result.length && (!had || result.length > entries.length * 0.5)) {
       entries = result;
       const builtAt = Date.now();
-      await idbSet('kv', 'index', { v: 1, builtAt, entries });
+      await idbSet('kv', 'index', { v: 1, builtAt, entries, src: sources() });
       notify({ builtAt });
     }
     notify({ building: false, ready: entries.length > 0, count: entries.length });

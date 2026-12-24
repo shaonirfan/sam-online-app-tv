@@ -178,6 +178,6 @@ test('sections are identical to the Android app', () => {
   const kt = readFileSync(path.join(tools, '../app/src/main/java/com/shaonirfan/samonline/tv/data/remote/Servers.kt'), 'utf8');
   const js = readFileSync(path.join(tools, '../tizen/src/servers.js'), 'utf8');
   const urls = (s) => s.match(/http:\/\/172[^"']+/g);
-  assert.equal(urls(kt).length, 9);
+  assert.ok(urls(kt).length >= 9);
   assert.deepEqual(urls(js), urls(kt));
 });

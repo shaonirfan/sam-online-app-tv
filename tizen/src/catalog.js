@@ -4,6 +4,7 @@ import { decode, displayTitle, episodeLabel, folderUrl, lastSegment, naturalComp
 import { classify, findPoster, isFolder, isVideo, list, listOrEmpty, pickPoster } from './scraper.js';
 import { limiter, sleep } from './http.js';
 import * as store from './store.js';
+import { circlePoster, isCircleGroup } from './circle.js';
 
 const SEASON = /(\bseason\b|\bs\d{1,2}\b|\bseries\s*\d{1,2}\b|\bpart\s*\d{1,2}\b|\bvol(ume)?\.?\s*\d{1,2}\b|\bbook\s*\d{1,2}\b|\bchapter\s*\d{1,2}\b)/i;
 const GROUP = /(★|\s[—–-]\s|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^\(?\d{4}\)?(\s|$)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?)/i;
@@ -25,7 +26,16 @@ export async function posterFor(url) {
   if (store.getPoster(folder) || store.isPosterMiss(folder)) return store.getPoster(folder);
   return posterJobs(async () => {
     if (store.getPoster(folder)) return store.getPoster(folder);
-    const p = await findPoster(folder);
+    const cat = categoryFor(folder);
+    let p;
+    if (cat && cat.circle) {
+      try { p = await circlePoster(cat, url); } catch (e) { return null; } // website down: ask again next time
+      // A year or language folder shows its newest title's poster.
+      if (p === undefined) {
+        const f = byDate((await listOrEmpty(folder)).filter(isFolder))[0];
+        p = f && folder !== cat.url && !isCircleGroup(cat, f.url) ? await circlePoster(cat, f.url).catch(() => null) : null;
+      }
+    } else p = await findPoster(folder);
     store.putPoster(folder, p);
     return p;
   });
@@ -53,7 +63,21 @@ export async function categoryRow(cat, limit) {
   return items;
 }
 
+const byDate = (entries) => sortBy(entries, (a, b) => (b.date || 0) - (a.date || 0));
+
+/** CircleFTP: titles sit at a known depth and carry dates, so a few listings are enough. */
+async function newestOnCircle(cat, limit) {
+  let items = (await listOrEmpty(cat.url)).filter(isFolder);
+  if (cat.years) {
+    const byYear = items.some((e) => LEADING_YEAR.test(e.name));
+    const top = byYear ? sortBy(items, (a, b) => (parseInt(year(b.name), 10) || 0) - (parseInt(year(a.name), 10) || 0)).slice(0, 2) : byDate(items).slice(0, 8);
+    items = [].concat.apply([], await Promise.all(top.map((f) => listOrEmpty(f.url)))).filter(isFolder);
+  }
+  return byDate(items).slice(0, limit).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: cat.name }));
+}
+
 async function scanCategory(cat, limit) {
+  if (cat.circle) return newestOnCircle(cat, limit);
   const top = (await listOrEmpty(cat.url)).filter(isFolder);
   const first = sortBy(top, (a, b) => (LEADING_YEAR.test(b.name.trim()) - LEADING_YEAR.test(a.name.trim())) || freshness(b) - freshness(a)).slice(0, 8);
   const per = await Promise.all(first.map((f) => scanTop(cat, f, limit)));
@@ -107,7 +131,7 @@ export async function loadFolder(url, title, posterHint, cacheOnly) {
   const entries = await list(folder, opt), cat = categoryFor(folder);
   const videos = videosOf(entries), folders = entries.filter(isFolder);
   const name = decode(title || lastSegment(folder));
-  const group = GROUP.test(name) || !!(cat && folder === cat.url);
+  const group = cat && cat.circle ? isCircleGroup(cat, folder) : GROUP.test(name) || !!(cat && folder === cat.url);
   let seasons = !group && hasSeasons(entries) ? folders.filter((e) => isSeasonName(e.name)) : [];
   // Season folders with unusual names: peek inside the first one.
   if (!videos.length && !seasons.length && cat && cat.isSeries && folders.length && folders.length <= 40 && !group) {

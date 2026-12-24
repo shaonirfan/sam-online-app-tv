@@ -6,6 +6,7 @@
 import { unzlibSync } from 'fflate';
 import { limiter, request } from './http.js';
 import { clean } from './subtitles.js';
+import { pgsCount } from './pgs.js';
 
 const ID = {
   EBML: 0x1A45DFA3, SEGMENT: 0x18538067, SEEKHEAD: 0x114D9B74, SEEK: 0x4DBB, SEEKID: 0x53AB, SEEKPOS: 0x53AC, INFO: 0x1549A966, SCALE: 0x2AD7B1, DURATION: 0x4489,
@@ -162,8 +163,8 @@ export async function openMkv(url) {
   }
   if (!at[ID.TRACKS]) throw new Error('No track list');
   const t = await element(at[ID.TRACKS]);
-  f.tracks = parseTracks(t.b, t.e.data, t.e.data + t.e.size).filter((x) => x.kind === 17).map((x) => Object.assign(x, { type: 'TEXT', index: x.num, text: TEXT.test(x.codec) }));
-  if (f.tracks.some((x) => x.text) && at[ID.CUES]) {
+  f.tracks = parseTracks(t.b, t.e.data, t.e.data + t.e.size).filter((x) => x.kind === 17).map((x) => Object.assign(x, { type: 'TEXT', index: x.num, text: TEXT.test(x.codec), picture: x.codec === 'S_HDMV/PGS' }));
+  if (f.tracks.some((x) => x.text || x.picture) && at[ID.CUES]) {
     // A missing or damaged index isn't fatal: the lines are then found without it.
     try {
       const c = await element(at[ID.CUES]);
@@ -214,7 +215,7 @@ export async function openMkv(url) {
 /** Best embedded track for a language: a normal full one before forced / signs / SDH ones. */
 export function bestTrack(tracks, same) {
   const cost = (t) => (t.forced || /forced|sign|song/i.test(t.name) ? 4 : 0) + (/sdh|\bcc\b|hearing|commentary/i.test(t.name) ? 2 : 0) + (t.isDefault ? 0 : 1);
-  return tracks.filter((t) => t.text && same(t.lang)).map((t, i) => [t, i]).sort((a, b) => cost(a[0]) - cost(b[0]) || a[1] - b[1]).map((x) => x[0])[0] || null;
+  return tracks.filter((t) => (t.text || t.picture) && same(t.lang)).map((t, i) => [t, i]).sort((a, b) => !!b[0].text - !!a[0].text || cost(a[0]) - cost(b[0]) || a[1] - b[1]).map((x) => x[0])[0] || null;
 }
 
 // ---------------------------------------------------------------- reading lines
@@ -222,7 +223,7 @@ const BEHIND = 20000, AHEAD = 90000, SCAN_AHEAD = 40000, TAIL = 4096;
 
 export class MkvSubtitles {
   constructor(file, track) {
-    this.f = file; this.t = track; this.cues = []; this.error = null;
+    this.f = file; this.t = track; this.cues = []; this.pictures = []; this.error = null;
     this.lines = (file.lines[track.num] || []).slice().sort((a, b) => a.time - b.time);
     this.indexed = this.lines.length > 0;
     // A full-length track with a handful of index entries: the index is incomplete.
@@ -300,6 +301,16 @@ export class MkvSubtitles {
   }
 
   add(s, dur, data) {
+    if (this.t.picture) {
+      if (this.seen[s]) return;
+      this.seen[s] = true;
+      const list = this.pictures;
+      let i = list.length;
+      while (i > 0 && list[i - 1].s > s) i--;
+      list.splice(i, 0, { s, data: pgsCount(data) ? data.slice() : null });
+      if (list.length > 400) list.splice(s > this.now ? 0 : list.length - 1, 1); // keep memory small
+      return;
+    }
     let t = utf8(data);
     if (/ASS|SSA/.test(this.t.codec)) {
       t = t.split(',').slice(8).join(',');
@@ -360,6 +371,14 @@ export class MkvSubtitles {
       p += head + e.size;
     }
   }
+  /** The picture block to show at a time: it stays until the next one, which is often an empty "clear". */
+  pictureAt(ms) {
+    const l = this.pictures;
+    let i = l.length - 1;
+    while (i >= 0 && l[i].s > ms) i--;
+    return i >= 0 && l[i].data && ms - l[i].s < 12000 ? l[i] : null;
+  }
+
   /** Whether the block at p belongs to this track (without needing all of it). */
   mine(b, p) {
     const e = header(b, p);
