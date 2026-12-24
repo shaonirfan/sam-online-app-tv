@@ -31,7 +31,7 @@ object NameCleaner {
         s = s.replace(Regex("""[(\[{]\s*[)\]}]"""), "")
             .replace(Regex("""\s*[(\[{][^)\]}]*$"""), "") // unbalanced "(TV Series" left after the cut
             .replace(Regex("""\s+"""), " ")
-            .trim(' ', '-', '(', '[', '.', ',')
+            .trim(' ', '-', '.', ',').trimEnd(' ', '-', '(', '[')
         return s.ifBlank { decode(raw).trim().trimEnd('/') }
     }
 

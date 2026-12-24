@@ -302,7 +302,7 @@ export class CategoriesScreen {
       key: 'c', cols: 3, w: 496, h: 300, gapX: 48, gapY: 52, tail: 60,
       render: (c) => {
         const boxes = (rows[c.id] || []).filter((i) => i.poster).slice(0, 3).map((i) => { const b = posterBox('', ''); b.set(i.poster); return b.el; });
-        return { el: h('div', 'tile', [h('div', 'strip3', boxes), h('div', 'tshade'), h('div', 'ttext', [h('div', 'tname', c.name), h('div', 'tkind', c.isSeries ? 'Series' : 'Movies')])]) };
+        return { el: h('div', 'tile', [h('div', 'strip3', boxes), h('div', 'tshade'), h('div', 'ttext', [h('div', 'tname', c.name.replace(' · Circle', '')), h('div', 'tkind', (c.isSeries ? 'Series' : 'Movies') + (c.circle ? ' · CircleFTP' : ''))])]) };
       },
       ok: (c) => nav.open({ title: c.name, url: c.url }),
     }));

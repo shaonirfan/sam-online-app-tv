@@ -3,6 +3,9 @@ package com.shaonirfan.samonline.tv.data.remote
 import com.shaonirfan.samonline.tv.data.model.EntryType
 import com.shaonirfan.samonline.tv.data.model.RemoteEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -70,6 +73,7 @@ object DirectoryScraper {
     /** A saved listing of any age: memory first, then disk. No network. */
     fun saved(url: String): List<RemoteEntry>? {
         val base = folderUrl(url)
+        Servers.rootsOf(base)?.let { roots -> return roots.mapNotNull(::saved).takeIf { it.isNotEmpty() }?.let(::merge) }
         cache[base]?.let { return it.entries }
         return diskCache?.get(base)?.entries
     }
@@ -90,14 +94,28 @@ object DirectoryScraper {
             if (cacheOnly) {
                 return@withContext saved(base)?.let { Result.success(it) } ?: Result.failure(NotCachedException(base))
             }
+            // A category on several servers reads as one folder; servers that don't answer are left out.
+            Servers.rootsOf(base)?.let { roots ->
+                val parts = coroutineScope { roots.map { async { list(it, timeoutMs, useCache) } }.awaitAll() }
+                val good = parts.mapNotNull { it.getOrNull() }
+                return@withContext if (good.isEmpty()) parts.first() else Result.success(merge(good))
+            }
             if (useCache) cached(base)?.let { return@withContext Result.success(it) }
             fetch(base, timeoutMs).recoverCatching { e -> saved(base) ?: throw e }
         }
 
+    private fun merge(parts: List<List<RemoteEntry>>): List<RemoteEntry> =
+        parts.singleOrNull() ?: parts.flatten().sortedWith(compareByDescending<RemoteEntry> { it.isFolder }.thenBy { it.name.lowercase() })
+
+    /** host -> time until which it isn't asked again, so a dead server can't hold up the others. */
+    private val down = ConcurrentHashMap<String, Long>()
+
     private suspend fun fetch(base: String, timeoutMs: Int): Result<List<RemoteEntry>> =
         withContext(Dispatchers.IO) {
+            val host = URL(base).host
             runCatching {
                 val doc = network.withPermit {
+                    if (System.currentTimeMillis() < (down[host] ?: 0L)) throw java.io.IOException("Can't reach the server")
                     Jsoup.connect(base)
                         .userAgent(Servers.USER_AGENT)
                         .timeout(timeoutMs)
@@ -105,6 +123,7 @@ object DirectoryScraper {
                         .followRedirects(true)
                         .get()
                 }
+                down.remove(host)
                 val baseUrl = URL(base)
                 val basePath = decodePath(baseUrl.path)
                 var seq = 0
@@ -143,6 +162,11 @@ object DirectoryScraper {
                 cache[base] = CacheEntry(System.currentTimeMillis(), entries)
                 diskCache?.put(base, entries)
                 entries
+            }.onFailure { e ->
+                val now = System.currentTimeMillis()
+                if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.NoRouteToHostException || e is java.net.UnknownHostException) {
+                    if ((down[host] ?: 0L) < now) down[host] = now + 60_000
+                }
             }
         }
 
@@ -168,7 +192,10 @@ object DirectoryScraper {
     }
 
     /** Drops only the in-memory copies (the saved listings stay). */
-    fun clearMemoryCache() = cache.clear()
+    fun clearMemoryCache() {
+        cache.clear()
+        down.clear()
+    }
 
     fun clearCache() {
         cache.clear()

@@ -282,7 +282,7 @@ private fun DetailsContent(nav: NavController, vm: FolderViewModel, s: FolderUiS
                                             focusedSelectedContainerColor = androidx.compose.ui.graphics.Color.White,
                                             focusedSelectedContentColor = androidx.compose.ui.graphics.Color.Black,
                                         ),
-                                    ) { Text(NameCleaner.displayTitle(season.name).ifBlank { season.name }, style = MaterialTheme.typography.labelLarge) }
+                                    ) { Text(seasonLabel(s.content.seasons, index), style = MaterialTheme.typography.labelLarge) }
                                 }
                             }
                         }
@@ -327,6 +327,14 @@ private fun DetailsContent(nav: NavController, vm: FolderViewModel, s: FolderUiS
             }
         }
     }
+}
+
+/** "Season 1 720p" and "Season 1 1080p" side by side keep their quality. */
+private fun seasonLabel(seasons: List<com.shaonirfan.samonline.tv.data.model.Season>, index: Int): String {
+    fun name(i: Int) = NameCleaner.displayTitle(seasons[i].name).ifBlank { seasons[i].name }
+    val label = name(index)
+    val quality = Regex("(?i)(2160p|1080p|720p|480p)").find(seasons[index].name)?.value
+    return if (quality != null && seasons.indices.count { name(it) == label } > 1) "$label · $quality" else label
 }
 
 @Composable

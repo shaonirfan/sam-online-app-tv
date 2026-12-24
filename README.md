@@ -7,6 +7,10 @@ Jetpack Compose for TV. It is a 10-foot, D-pad-only rebuild of [BeeGear](https:/
 > `172.16.50.x` server, so the app only works on a SAM Online / BDIX connection.
 
 
+## Sources
+
+DHAKA-FLIX (9 sections) and CircleFTP (16 sections, marked "· Circle": movies, dubbed movies, TV series, anime, documentaries, WWE, awards shows). A source that your connection can't reach is simply left out. CircleFTP's games, software and course archives aren't included, since a TV can't play them. The lists live in `Servers.kt` / `CircleFtp.kt` and `tizen/src/servers.js` / `circle.js`; a test keeps them equal.
+
 ## Samsung TV (Tizen)
 
 The same app for Samsung Smart TVs from 2018 on lives in [`tizen/`](tizen/README.md), with its own releases (tags starting `tizen-v`).

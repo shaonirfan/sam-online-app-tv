@@ -108,7 +108,8 @@ class SearchRepository(
         if (!lines.hasNext()) return null
         val header = lines.next().split('\t')
         if (header.firstOrNull() != TSV_MAGIC) return null
-        val builtAt = header.getOrNull(1)?.toLongOrNull() ?: 0L
+        // An index from before a section was added still works, but is refreshed soon.
+        val builtAt = if (header.getOrNull(2) == sources()) header.getOrNull(1)?.toLongOrNull() ?: 0L else 0L
         val out = ArrayList<SearchIndexEntry>(40_000)
         while (lines.hasNext()) {
             val f = lines.next().split('\t')
@@ -117,6 +118,8 @@ class SearchRepository(
         }
         return out to builtAt
     }
+
+    private fun sources() = Servers.categories.joinToString(",") { it.id }
 
     private fun parseLegacyJson(text: String): Pair<List<SearchIndexEntry>, Long> {
         val o = JSONObject(text)
@@ -144,14 +147,16 @@ class SearchRepository(
                 Servers.categories.map { cat -> async { crawl(cat, cat.url, 0, target) } }.awaitAll()
             }
             val result = target.distinctBy { it.url }
-            if (result.isNotEmpty()) {
+            // A crawl made while servers are unreachable must not replace a good index.
+            val good = result.isNotEmpty() && (!hadIndex || result.size > entries.size / 2)
+            if (good) {
                 synchronized(entries) {
                     entries.clear()
                     entries.addAll(result)
                 }
                 persist(result)
             }
-            _state.value = IndexState(ready = entries.isNotEmpty(), building = false, count = entries.size, builtAt = System.currentTimeMillis())
+            _state.value = IndexState(ready = entries.isNotEmpty(), building = false, count = entries.size, builtAt = if (good) System.currentTimeMillis() else _state.value.builtAt)
             com.shaonirfan.samonline.tv.TestLog.mark("index_ready", "titles" to entries.size)
         }
     }
@@ -166,8 +171,9 @@ class SearchRepository(
             when {
                 e.isFolder -> {
                     val name = NameCleaner.decode(e.name)
-                    val isGroup = groupRegex.containsMatchIn(name) || name.length <= 2
-                    if (isGroup && depth < 2) {
+                    val isGroup = if (category.circle) category.years && depth == 0
+                    else (groupRegex.containsMatchIn(name) || name.length <= 2) && depth < 2
+                    if (isGroup) {
                         children += e.url
                     } else {
                         out += entry(e.name, e.url, category.name, false)
@@ -186,7 +192,7 @@ class SearchRepository(
     private fun persist(list: List<SearchIndexEntry>, builtAt: Long = System.currentTimeMillis()) {
         fun clean(v: String) = v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
         val sb = StringBuilder(list.size * 160)
-        sb.append(TSV_MAGIC).append('\t').append(builtAt).append('\n')
+        sb.append(TSV_MAGIC).append('\t').append(builtAt).append('\t').append(sources()).append('\n')
         list.forEach {
             sb.append(clean(it.title)).append('\t').append(clean(it.url)).append('\t').append(clean(it.category)).append('\t')
                 .append(if (it.isVideo) '1' else '0').append('\t').append(clean(it.key)).append('\t')

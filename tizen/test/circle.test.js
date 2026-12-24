@@ -58,7 +58,7 @@ test('one category over several servers, one of them down', async () => {
 });
 
 test('newest titles come first on Home', async () => {
-  assert.deepEqual((await catalog.categoryRow(categories[0])).map((i) => i.title.slice(0, 7)), ['New One', 'Old One', 'Middle ']);
+  assert.deepEqual((await catalog.categoryRow(categories[0])).map((i) => i.title.slice(0, 7)), ['New One', 'Old One', 'Middle ', '2036 Ne']);
   assert.deepEqual((await catalog.categoryRow(categories[1])).map((i) => i.title.slice(0, 4)), ['1923', '24 (']);
 });
 

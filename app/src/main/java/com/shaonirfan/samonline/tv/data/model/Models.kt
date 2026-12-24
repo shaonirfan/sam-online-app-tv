@@ -1,12 +1,21 @@
 package com.shaonirfan.samonline.tv.data.model
 
-/** A top-level library section on one of the DHAKA-FLIX servers. */
+/** A top-level library section on the DHAKA-FLIX or CircleFTP servers. */
 data class Category(
     val id: String,
     val name: String,
     val url: String,
     val isSeries: Boolean = false,
-)
+    /** CircleFTP: the real folders; with more than one, [url] is a made-up address that lists them all together. */
+    val roots: List<String> = emptyList(),
+    val circle: Boolean = false,
+    /** CircleFTP: the first level holds years or languages, not titles. */
+    val years: Boolean = false,
+    val anyYear: Boolean = false,
+) {
+    /** "English Movies · Circle" -> "English Movies", for places that show the source separately. */
+    val shortName: String get() = name.removeSuffix(" · Circle")
+}
 
 enum class EntryType { FOLDER, VIDEO, IMAGE, SUBTITLE }
 

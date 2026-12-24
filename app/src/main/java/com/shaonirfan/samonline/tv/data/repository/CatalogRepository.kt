@@ -9,6 +9,7 @@ import com.shaonirfan.samonline.tv.data.model.MediaItem
 import com.shaonirfan.samonline.tv.data.model.NameCleaner
 import com.shaonirfan.samonline.tv.data.model.RemoteEntry
 import com.shaonirfan.samonline.tv.data.model.Season
+import com.shaonirfan.samonline.tv.data.remote.CircleFtp
 import com.shaonirfan.samonline.tv.data.remote.DirectoryScraper
 import com.shaonirfan.samonline.tv.data.remote.Servers
 import kotlinx.coroutines.Dispatchers
@@ -49,10 +50,24 @@ class CatalogRepository(
         if (posters.isKnownMiss(folder)) return null
         return posterSemaphore.withPermit {
             posters.get(folder)?.let { return@withPermit it }
-            val found = DirectoryScraper.findPoster(folder)
+            val category = Servers.categoryFor(folder)
+            val found = if (category?.circle == true) {
+                // Website down: not a miss, ask again next time.
+                runCatching { circlePoster(category, folder, url) }.getOrElse { return@withPermit null }
+            } else {
+                DirectoryScraper.findPoster(folder)
+            }
             posters.put(folder, found)
             found
         }
+    }
+
+    private suspend fun circlePoster(category: Category, folder: String, url: String): String? {
+        CircleFtp.titleOf(category, url)?.let { return CircleFtp.poster(category, it) }
+        // A year or language folder shows its newest title's poster.
+        if (folder == category.url) return null
+        val newest = DirectoryScraper.list(folder).getOrThrow().filter { it.isFolder }.maxByOrNull { it.lastModifiedMs } ?: return null
+        return CircleFtp.titleOf(category, newest.url)?.let { CircleFtp.poster(category, it) }
     }
 
     // ------------------------------------------------------------------ home rows
@@ -116,6 +131,7 @@ class CatalogRepository(
      * 8-connection limit still applies), then the newest titles across all of them win.
      */
     private suspend fun scanCategory(category: Category, limit: Int): List<MediaItem> = coroutineScope {
+        if (category.circle) return@coroutineScope newestOnCircle(category, limit)
         val top = DirectoryScraper.list(category.url, 15_000).getOrNull().orEmpty()
         val prioritized = top.filter { it.isFolder }
             .sortedWith(compareByDescending<RemoteEntry> { leadingYearRegex.containsMatchIn(it.name.trim()) }
@@ -137,6 +153,21 @@ class CatalogRepository(
             if (c.poster != null) posters.put(c.url, c.poster)
             MediaItem(c.title, c.url, c.poster ?: posters.get(c.url), category.name, score = c.score)
         }
+    }
+
+    /** CircleFTP: titles sit at a known depth and carry dates, so a few listings are enough. */
+    private suspend fun newestOnCircle(category: Category, limit: Int): List<MediaItem> = coroutineScope {
+        var items = DirectoryScraper.list(category.url).getOrNull().orEmpty().filter { it.isFolder }
+        if (category.years) {
+            val top = if (items.any { leadingYearRegex.containsMatchIn(it.name) }) {
+                items.sortedByDescending { NameCleaner.year(it.name)?.toIntOrNull() ?: 0 }.take(3)
+            } else {
+                items.sortedByDescending { it.lastModifiedMs }.take(8)
+            }
+            items = top.map { async { DirectoryScraper.list(it.url).getOrNull().orEmpty() } }.awaitAll().flatten().filter { it.isFolder }
+        }
+        items.sortedByDescending { it.lastModifiedMs }.take(limit)
+            .map { MediaItem(it.name, it.url, posters.get(it.url), category.name, score = it.lastModifiedMs) }
     }
 
     private suspend fun scanTopFolder(category: Category, folder: RemoteEntry, limit: Int): List<Candidate> = coroutineScope {
@@ -202,7 +233,7 @@ class CatalogRepository(
             val category = Servers.categoryFor(folder)
             val videos = entries.filter { it.isVideo }
             val folders = entries.filter { it.isFolder }
-            val isGroupFolder = groupNameRegex.containsMatchIn(NameCleaner.decode(fallbackTitle)) || folder == category?.url
+            val isGroupFolder = if (category?.circle == true) CircleFtp.isGroup(category, folder) else groupNameRegex.containsMatchIn(NameCleaner.decode(fallbackTitle)) || folder == category?.url
             var seasons = if (!isGroupFolder && hasSeasonStructure(entries)) folders.filter { isSeasonName(it.name) } else emptyList()
 
             // Series whose season folders have unusual names: peek inside the first sub-folder.

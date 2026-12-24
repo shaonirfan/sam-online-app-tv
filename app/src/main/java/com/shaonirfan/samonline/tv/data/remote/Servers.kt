@@ -18,13 +18,16 @@ object Servers {
         Category("anime", "Anime & Cartoon", "http://172.16.50.10/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", isSeries = true),
         Category("korean", "Korean TV & Web Series", "http://172.16.50.14/DHAKA-FLIX-14/KOREAN%20TV%20%26%20WEB%20Series/", isSeries = true),
         Category("animation", "Animation Movies", "http://172.16.50.14/DHAKA-FLIX-14/Animation%20Movies/"),
-    )
+    ) + CircleFtp.categories
         internal set
 
     fun byId(id: String): Category? = categories.firstOrNull { it.id == id }
 
     fun categoryFor(url: String): Category? =
-        categories.firstOrNull { url.startsWith(it.url, ignoreCase = true) }
+        categories.firstOrNull { c -> url.startsWith(c.url, ignoreCase = true) || c.roots.any { url.startsWith(it, ignoreCase = true) } }
+
+    /** The real folders behind a category that is spread over several servers, else null. */
+    fun rootsOf(url: String): List<String>? = categories.firstOrNull { it.roots.size > 1 && it.url == url }?.roots
 
     const val USER_AGENT = "Mozilla/5.0 (Linux; Android TV) SamOnlineTV/1.0"
 }

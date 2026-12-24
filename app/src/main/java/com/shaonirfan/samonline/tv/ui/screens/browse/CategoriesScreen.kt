@@ -94,9 +94,9 @@ fun CategoriesScreen(nav: NavController) {
                             )
                         )
                         Column(Modifier.align(Alignment.CenterStart).padding(20.dp)) {
-                            Text(category.name, style = MaterialTheme.typography.titleLarge, color = SamColors.TextPrimary)
+                            Text(category.shortName, style = MaterialTheme.typography.titleLarge, color = SamColors.TextPrimary)
                             Text(
-                                if (category.isSeries) "Series" else "Movies",
+                                (if (category.isSeries) "Series" else "Movies") + if (category.circle) " · CircleFTP" else "",
                                 style = MaterialTheme.typography.bodyMedium, color = SamColors.TextSecondary,
                             )
                         }

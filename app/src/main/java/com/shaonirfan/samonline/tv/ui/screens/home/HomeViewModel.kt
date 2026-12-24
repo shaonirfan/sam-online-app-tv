@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 data class RowState(
     val category: Category,
@@ -61,10 +63,12 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refresh(force: Boolean = true) {
+        // DHAKA-FLIX first, then CircleFTP as those finish.
+        val turn = Semaphore(9)
+        _state.update { s -> s.copy(rows = s.rows.map { it.copy(loading = true, failed = false) }) }
         Servers.categories.forEach { category ->
             viewModelScope.launch {
-                _state.update { s -> s.copy(rows = s.rows.map { if (it.category.id == category.id) it.copy(loading = true, failed = false) else it }) }
-                val items = runCatching { container.catalog.categoryRow(category, force = force) }.getOrDefault(emptyList())
+                val items = turn.withPermit { runCatching { container.catalog.categoryRow(category, force = force) }.getOrDefault(emptyList()) }
                 _state.update { s ->
                     s.copy(rows = s.rows.map {
                         if (it.category.id != category.id) it

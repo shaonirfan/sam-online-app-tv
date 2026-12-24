@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { setCategories, categories } from '../src/servers.js';
+import { circleCategories } from '../src/circle.js';
 import * as scraper from '../src/scraper.js';
 import * as catalog from '../src/catalog.js';
 import * as search from '../src/search.js';
@@ -175,9 +176,18 @@ test('track names like a desktop player', () => {
 });
 
 test('sections are identical to the Android app', () => {
-  const kt = readFileSync(path.join(tools, '../app/src/main/java/com/shaonirfan/samonline/tv/data/remote/Servers.kt'), 'utf8');
-  const js = readFileSync(path.join(tools, '../tizen/src/servers.js'), 'utf8');
-  const urls = (s) => s.match(/http:\/\/172[^"']+/g);
-  assert.ok(urls(kt).length >= 9);
-  assert.deepEqual(urls(js), urls(kt));
+  const kt = (f) => readFileSync(path.join(tools, '../app/src/main/java/com/shaonirfan/samonline/tv/data/remote', f), 'utf8');
+  const js = readFileSync(path.join(tools, '../tizen/src/servers.js'), 'utf8'), urls = (s) => s.match(/http:\/\/172[^"']+/g);
+  assert.equal(urls(js).length, 9);
+  assert.deepEqual(urls(js), urls(kt('Servers.kt')));
+  // CircleFTP: same ids, names, servers and folders in the same order.
+  const consts = { TV: '', DUB: '', ANIME: '', SOUTH: '', EN: '' }, circle = kt('CircleFtp.kt');
+  Object.keys(consts).forEach((k) => { consts[k] = new RegExp('const val ' + k + ' = "([^"]+)"').exec(circle)[1]; });
+  const val = (x) => x.replace(/^"|"$/g, '').replace(/^([A-Z]+)$/, (m) => consts[m]).replace(/\$([A-Z]+)/g, (m, k) => consts[k]);
+  const theirs = circle.split('\n').filter((l) => /^\s+cat\("c-/.test(l)).map((l) => ({
+    id: /cat\("([^"]+)", "([^"]+)"/.exec(l)[1], name: /cat\("([^"]+)", "([^"]+)"/.exec(l)[2],
+    roots: [...l.matchAll(/f\("(\w+)", ("[^"]+"|[A-Z]+)\)/g)].map((m) => `http://${m[1]}.circleftp.net/FILE/${val(m[2])}/`),
+    years: /years = true/.test(l), series: /series = true/.test(l), anyYear: /anyYear = true/.test(l),
+  }));
+  assert.deepEqual(circleCategories.map((c) => ({ id: c.id, name: c.name, roots: c.roots, years: !!c.years, series: !!c.isSeries, anyYear: !!c.anyYear })), theirs);
 });

@@ -70,7 +70,7 @@ async function newestOnCircle(cat, limit) {
   let items = (await listOrEmpty(cat.url)).filter(isFolder);
   if (cat.years) {
     const byYear = items.some((e) => LEADING_YEAR.test(e.name));
-    const top = byYear ? sortBy(items, (a, b) => (parseInt(year(b.name), 10) || 0) - (parseInt(year(a.name), 10) || 0)).slice(0, 2) : byDate(items).slice(0, 8);
+    const top = byYear ? sortBy(items, (a, b) => (parseInt(year(b.name), 10) || 0) - (parseInt(year(a.name), 10) || 0)).slice(0, 3) : byDate(items).slice(0, 8);
     items = [].concat.apply([], await Promise.all(top.map((f) => listOrEmpty(f.url)))).filter(isFolder);
   }
   return byDate(items).slice(0, limit).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: cat.name }));
