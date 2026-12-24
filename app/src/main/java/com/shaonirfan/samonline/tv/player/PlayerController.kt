@@ -1,5 +1,8 @@
 package com.shaonirfan.samonline.tv.player
 
+import com.shaonirfan.samonline.tv.data.repository.Version
+import com.shaonirfan.samonline.tv.data.repository.Versions
+import kotlinx.coroutines.async
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -53,12 +56,15 @@ class PlayerController(
 ) {
     private val trackSelector = DefaultTrackSelector(context)
 
+    private val extractors = SeekableExtractorsFactory()
+
     val player: ExoPlayer = ExoPlayer.Builder(
         context,
         // Platform decoders first, FFmpeg as fallback for AC3 / EAC3 / DTS / TrueHD audio in MKVs.
         DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true),
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context, extractors),
     )
         .setTrackSelector(trackSelector)
         .setSeekBackIncrementMs(10_000)
@@ -96,6 +102,17 @@ class PlayerController(
     val hasPrevious: Boolean get() = index > 0
 
     private var loadJob: Job? = null
+
+    /** All copies of the current title (servers, qualities). */
+    var versions by mutableStateOf<List<Version>>(emptyList())
+        private set
+    val currentVersion: Int get() = versions.indexOfFirst { current?.url?.startsWith(it.url) == true }
+
+    /** Set for an MKV without its own index: places to jump to are looked up in the file first. */
+    private var indexless: MkvFile? = null
+    private var headerJob: Job? = null
+    private var seekJob: Job? = null
+    private var locating = false
     private var tickerJob: Job? = null
 
     private val listener = object : Player.Listener {
@@ -143,7 +160,7 @@ class PlayerController(
         tickerJob = scope.launch {
             var sinceSave = 0
             while (isActive) {
-                positionMs = player.currentPosition.coerceAtLeast(0L)
+                if (!locating) positionMs = player.currentPosition.coerceAtLeast(0L)
                 bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
                 if (player.duration > 0) durationMs = player.duration
                 if (++sinceSave >= 10) { // every ~5 s
@@ -206,7 +223,21 @@ class PlayerController(
         isBuffering = true
         resumedFromMs = startPositionMs.takeIf { it > 10_000 }
         loadJob?.cancel()
+        seekJob?.cancel()
+        locating = false
+        indexless = null
+        versions = emptyList()
         loadJob = scope.launch {
+            launch {
+                val folder = item.parentUrl.ifBlank { item.url.substringBeforeLast('/') + "/" }
+                versions = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Versions.of(folder, "") }
+            }
+            val header = async { if (item.url.startsWith("http") && !item.url.lowercase().endsWith(".mp4")) runCatching { MkvFile.inspect(item.url) }.getOrNull() else null }
+            headerJob = launch { indexless = header.await()?.takeIf { !it.indexed } }
+            if (startPositionMs > 0) kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                headerJob?.join()
+                indexless?.locate(startPositionMs)?.let { extractors.mapFor(item.url).learn(it) }
+            }
             // Side-load matching .srt / .vtt files from the video's folder (4 s budget).
             folderSubs = if (item.url.startsWith("http")) SubtitleFinder.find(item.url) else emptyList()
             prepare(item, startPositionMs)
@@ -272,6 +303,22 @@ class PlayerController(
         prepare(item, pos, wasPlaying)
     }
 
+    /** Goes on at the same place from another server's copy; returns what to tell the person if it can't. */
+    suspend fun switchTo(v: Version): String? {
+        val item = current ?: return null
+        val pos = positionMs
+        val plan = container.playback.sameOn(v, item.url, item.poster, index).getOrElse { return it.message ?: "Couldn't open it from ${v.server}" }
+        if (current?.url != item.url) return null
+        saveProgress()
+        // Stops the old copy, so its position can't be saved under the new one.
+        player.stop()
+        player.clearMediaItems()
+        durationMs = 0
+        queue = plan.queue
+        load(plan.index, pos)
+        return null
+    }
+
     fun next() {
         if (hasNext) load(index + 1, container.library.progressFor(queue[index + 1].url)?.takeIf { it.isInProgress }?.positionMs ?: 0L)
     }
@@ -294,8 +341,35 @@ class PlayerController(
 
     fun seekTo(ms: Long) {
         val d = durationMs
-        player.seekTo(if (d > 0) ms.coerceIn(0, d - 1000) else ms.coerceAtLeast(0))
-        positionMs = player.currentPosition
+        val to = if (d > 0) ms.coerceIn(0, (d - 1000).coerceAtLeast(0)) else ms.coerceAtLeast(0)
+        val item = current
+        val file = indexless
+        seekJob?.cancel()
+        locating = false
+        val checking = headerJob?.isActive == true
+        if ((file == null && !checking) || item == null) {
+            player.seekTo(to)
+            positionMs = player.currentPosition
+            return
+        }
+        locating = true
+        positionMs = to
+        isBuffering = true
+        seekJob = scope.launch {
+            headerJob?.join()
+            val f = indexless
+            val p = if (f == null) null else runCatching { f.locate(to) }.getOrNull()
+            if (f == null) {
+                player.seekTo(to)
+            } else if (p != null) {
+                extractors.mapFor(item.url).learn(p)
+                player.seekTo(to)
+            } else {
+                error = "Can't reach the server. Check your SAM Online connection."
+            }
+            locating = false
+            isBuffering = player.playbackState == Player.STATE_BUFFERING
+        }
     }
 
     fun setPlaybackSpeed(value: Float) {

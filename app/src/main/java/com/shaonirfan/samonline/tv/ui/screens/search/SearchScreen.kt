@@ -244,7 +244,7 @@ fun SearchScreen(nav: NavController) {
                                 PosterCard(
                                     item = item,
                                     width = 130.dp,
-                                    caption = item.subtitle + (item.year?.let { " · $it" } ?: ""),
+                                    caption = listOfNotNull(item.year, if (item.onBoth) "2 servers" else item.subtitle).joinToString(" · "),
                                     onClick = { nav.openItem(item) },
                                     onPlay = quickPlay,
                                     modifier = Modifier.rememberFocus(focus, "r|" + item.url),

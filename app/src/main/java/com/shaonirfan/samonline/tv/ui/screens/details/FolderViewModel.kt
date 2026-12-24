@@ -13,6 +13,10 @@ import com.shaonirfan.samonline.tv.data.model.SavedTitle
 import com.shaonirfan.samonline.tv.data.model.WatchProgress
 import com.shaonirfan.samonline.tv.data.remote.DirectoryScraper
 import com.shaonirfan.samonline.tv.data.repository.PlaybackPlan
+import com.shaonirfan.samonline.tv.data.repository.Version
+import com.shaonirfan.samonline.tv.data.repository.Versions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,22 +37,34 @@ sealed interface FolderUiState {
         val episodes: List<Episode> = emptyList(),
         val episodesLoading: Boolean = false,
         val related: List<MediaItem> = emptyList(),
+        /** All copies of this title (servers, qualities); [current] is the one shown. */
+        val versions: List<Version> = emptyList(),
+        val current: String = "",
     ) : FolderUiState
 }
 
 class FolderViewModel(
     private val container: AppContainer,
-    val url: String,
-    val title: String,
+    firstUrl: String,
+    firstTitle: String,
     private val posterHint: String?,
 ) : ViewModel() {
+    /** The copy being shown. */
+    var url: String = firstUrl
+        private set
+    var title: String = firstTitle
+        private set
+    private var chosen = false
+    private var wantSeason: Int? = null
+    private var loadJob: Job? = null
+    private val copies get() = Versions.of(url, title)
 
     private val _state = MutableStateFlow<FolderUiState>(FolderUiState.Loading)
     val state: StateFlow<FolderUiState> = _state.asStateFlow()
 
     val isSaved: StateFlow<Boolean> = container.library.myList
-        .map { list -> list.any { it.url == DirectoryScraper.folderUrl(url) } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, container.library.isSaved(DirectoryScraper.folderUrl(url)))
+        .map { list -> val all = Versions.of(firstUrl, firstTitle).map { it.url }; list.any { it.url in all } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Versions.of(firstUrl, firstTitle).any { container.library.isSaved(it.url) })
 
     val progress: StateFlow<Map<String, WatchProgress>> = container.library.progress
 
@@ -64,7 +80,15 @@ class FolderViewModel(
      */
     fun load() {
         val started = System.currentTimeMillis()
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            // Started on another copy last time: open that one.
+            if (!chosen) {
+                chosen = true
+                val all = withContext(Dispatchers.Default) { copies }
+                val last = if (all.size > 1) container.library.lastWatchedUnder(all.map { it.url }) else null
+                all.firstOrNull { last != null && last.url.startsWith(it.url) }?.let { url = it.url; title = it.title }
+            }
             val saved = container.catalog.loadFolder(url, title, posterHint, cacheOnly = true).getOrNull()
             if (saved != null) apply(saved, "cache", started) else _state.value = FolderUiState.Loading
             container.catalog.loadFolder(url, title, posterHint)
@@ -86,7 +110,8 @@ class FolderViewModel(
             is FolderContent.Title -> {
                 val previous = _state.value as? FolderUiState.Details
                 // Keep the season the user is on; otherwise start on the last watched episode's season.
-                val seasonIndex = previous?.seasonIndex?.takeIf { previous.content.seasons == content.seasons } ?: run {
+                val same = wantSeason?.let { n -> content.seasons.indexOfFirst { Regex("\\d{1,2}").find(NameCleaner.displayTitle(it.name))?.value?.toInt() == n } }?.takeIf { it >= 0 }
+                val seasonIndex = previous?.seasonIndex?.takeIf { previous.content.seasons == content.seasons } ?: same ?: run {
                     val last = container.library.lastWatchedUnder(DirectoryScraper.folderUrl(url))
                     if (last != null) content.seasons.indexOfFirst { last.url.startsWith(DirectoryScraper.folderUrl(it.url)) }.coerceAtLeast(0) else 0
                 }
@@ -94,7 +119,13 @@ class FolderViewModel(
                     content, seasonIndex,
                     episodes = if (content.seasons.isEmpty()) content.files else previous?.episodes.orEmpty(),
                     related = previous?.related.orEmpty(),
+                    versions = previous?.versions.orEmpty(),
+                    current = DirectoryScraper.folderUrl(url),
                 )
+                viewModelScope.launch {
+                    val all = withContext(Dispatchers.Default) { copies }
+                    _state.update { (it as? FolderUiState.Details)?.copy(versions = all) ?: it }
+                }
                 TestLog.mark(
                     "details", "title" to content.item.displayTitle, "series" to content.isSeries,
                     "seasons" to content.seasons.size, "files" to content.files.size,
@@ -105,6 +136,27 @@ class FolderViewModel(
                 }
                 if (previous == null) loadRelated()
             }
+        }
+    }
+
+    /** Shows another server's copy in place, on the same season. */
+    fun selectVersion(v: Version) {
+        val d = _state.value as? FolderUiState.Details ?: return
+        if (v.url == DirectoryScraper.folderUrl(url)) return
+        wantSeason = d.content.seasons.getOrNull(d.seasonIndex)?.let { Regex("\\d{1,2}").find(NameCleaner.displayTitle(it.name))?.value?.toInt() }
+        url = v.url
+        title = v.title
+        seasonJob?.cancel()
+        _state.value = d.copy(current = v.url, episodes = emptyList(), episodesLoading = true)
+        viewModelScope.launch {
+            container.catalog.loadFolder(v.url, v.title, d.content.item.poster)
+                .onSuccess { c ->
+                    if (url != v.url) return@onSuccess
+                    // Forget the old copy's seasons, keep the rest of the page.
+                    _state.value = d.copy(content = d.content.copy(seasons = emptyList()), current = v.url)
+                    apply(c, "version", System.currentTimeMillis())
+                }
+                .onFailure { if (url == v.url) _state.update { s -> (s as? FolderUiState.Details)?.copy(episodesLoading = false) ?: s } }
         }
     }
 
@@ -139,9 +191,11 @@ class FolderViewModel(
     fun toggleMyList(): Boolean {
         val details = _state.value as? FolderUiState.Details
         val item = details?.content?.item
+        val saved = copies.map { it.url }.filter { container.library.isSaved(it) }
+        saved.drop(1).forEach { container.library.toggle(SavedTitle(it, "", null, "", 0L)) }
         return container.library.toggle(
             SavedTitle(
-                url = DirectoryScraper.folderUrl(url),
+                url = saved.firstOrNull() ?: DirectoryScraper.folderUrl(url),
                 title = item?.title ?: title,
                 poster = item?.poster ?: posterHint,
                 subtitle = item?.subtitle.orEmpty(),
@@ -151,11 +205,19 @@ class FolderViewModel(
     }
 
     /** Resume point for the Play button: last watched episode under this title. */
-    fun lastWatched(): WatchProgress? = container.library.lastWatchedUnder(DirectoryScraper.folderUrl(url))
+    fun lastWatched(): WatchProgress? = container.library.lastWatchedUnder(((_state.value as? FolderUiState.Details)?.versions.orEmpty().map { it.url } + DirectoryScraper.folderUrl(url)).distinct())
 
     suspend fun playPlan(): Result<PlaybackPlan> {
         val details = _state.value as? FolderUiState.Details
             ?: return Result.failure(IllegalStateException("Not ready"))
+        val last = lastWatched()
+        if (last != null && !last.url.startsWith(DirectoryScraper.folderUrl(url))) {
+            // Watched on the other server: same place, but from the copy chosen here.
+            details.versions.firstOrNull { it.url == DirectoryScraper.folderUrl(url) }?.let { v ->
+                container.playback.sameOn(v, last.url, details.content.item.poster, 0).getOrNull()
+                    ?.let { return Result.success(it.copy(positionMs = last.positionMs.takeIf { _ -> last.isInProgress })) }
+            }
+        }
         return container.playback.resolve(details.content.item)
     }
 

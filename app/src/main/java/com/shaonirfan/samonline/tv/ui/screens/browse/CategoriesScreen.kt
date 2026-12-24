@@ -63,7 +63,7 @@ fun CategoriesScreen(nav: NavController) {
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            itemsIndexed(Servers.categories, key = { _, it -> it.id }) { index, category ->
+            itemsIndexed(Servers.shown, key = { _, it -> it.id }) { index, category ->
                 val posters = previews[category.id].orEmpty().mapNotNull { it.poster }.take(3)
                 Card(
                     onClick = { nav.navigate(Routes.folder(category.url, category.name, null)) },
@@ -94,9 +94,9 @@ fun CategoriesScreen(nav: NavController) {
                             )
                         )
                         Column(Modifier.align(Alignment.CenterStart).padding(20.dp)) {
-                            Text(category.shortName, style = MaterialTheme.typography.titleLarge, color = SamColors.TextPrimary)
+                            Text(category.name, style = MaterialTheme.typography.titleLarge, color = SamColors.TextPrimary)
                             Text(
-                                (if (category.isSeries) "Series" else "Movies") + if (category.circle) " · CircleFTP" else "",
+                                if (category.isSeries) "Series" else "Movies",
                                 style = MaterialTheme.typography.bodyMedium, color = SamColors.TextSecondary,
                             )
                         }

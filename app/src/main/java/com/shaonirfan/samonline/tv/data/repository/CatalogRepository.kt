@@ -50,8 +50,15 @@ class CatalogRepository(
         if (posters.isKnownMiss(folder)) return null
         return posterSemaphore.withPermit {
             posters.get(folder)?.let { return@withPermit it }
+            val shelf = Servers.mergedAt(folder)
             val category = Servers.categoryFor(folder)
-            val found = if (category?.circle == true) {
+            val found = if (shelf != null) {
+                // A merged year shows its newest title's poster.
+                val newest = shelf.second?.let { Versions.listMerged(shelf.first, it).getOrNull() }?.maxByOrNull { it.lastModifiedMs } ?: return@withPermit null
+                val source = Servers.categoryFor(newest.url)
+                if (source?.circle == true) runCatching { CircleFtp.titleOf(source, newest.url)?.let { CircleFtp.poster(source, it) } }.getOrNull() ?: return@withPermit null
+                else DirectoryScraper.findPoster(newest.url)
+            } else if (category?.circle == true) {
                 // Website down: not a miss, ask again next time.
                 runCatching { circlePoster(category, folder, url) }.getOrElse { return@withPermit null }
             } else {
@@ -112,10 +119,10 @@ class CatalogRepository(
     suspend fun categoryRow(category: Category, limit: Int = 20, force: Boolean = false): List<MediaItem> =
         withContext(Dispatchers.IO) {
             if (!force) rowMemory[category.id]?.let { return@withContext it }
-            var items = scanCategory(category, limit)
+            var items = newestOf(category, limit)
             if (items.isEmpty()) {
                 delay(450)
-                items = scanCategory(category, limit)
+                items = newestOf(category, limit)
             }
             if (items.isNotEmpty()) {
                 rowMemory[category.id] = items
@@ -123,6 +130,12 @@ class CatalogRepository(
             }
             items
         }
+
+    /** Newest of every server in turn; a title both have appears once. */
+    private suspend fun newestOf(category: Category, limit: Int): List<MediaItem> = coroutineScope {
+        val parts = category.members.ifEmpty { listOf(category) }.map { async { scanCategory(it, limit) } }.awaitAll()
+        Versions.mergeTitles((0 until limit).flatMap { i -> parts.mapNotNull { it.getOrNull(i) } }).take(limit)
+    }
 
     private class Candidate(val url: String, val title: String, val poster: String?, val score: Long)
 
@@ -151,7 +164,7 @@ class CatalogRepository(
         }
         merged.sortedByDescending { it.score }.map { c ->
             if (c.poster != null) posters.put(c.url, c.poster)
-            MediaItem(c.title, c.url, c.poster ?: posters.get(c.url), category.name, score = c.score)
+            MediaItem(c.title, c.url, c.poster ?: posters.get(c.url), Servers.shownName(c.url), score = c.score)
         }
     }
 
@@ -167,7 +180,7 @@ class CatalogRepository(
             items = top.map { async { DirectoryScraper.list(it.url).getOrNull().orEmpty() } }.awaitAll().flatten().filter { it.isFolder }
         }
         items.sortedByDescending { it.lastModifiedMs }.take(limit)
-            .map { MediaItem(it.name, it.url, posters.get(it.url), category.name, score = it.lastModifiedMs) }
+            .map { MediaItem(it.name, it.url, posters.get(it.url), Servers.shownName(it.url), score = it.lastModifiedMs) }
     }
 
     private suspend fun scanTopFolder(category: Category, folder: RemoteEntry, limit: Int): List<Candidate> = coroutineScope {
@@ -229,11 +242,14 @@ class CatalogRepository(
     suspend fun loadFolder(url: String, fallbackTitle: String, posterHint: String?, cacheOnly: Boolean = false): Result<FolderContent> =
         withContext(Dispatchers.IO) {
             val folder = DirectoryScraper.folderUrl(url)
-            val entries = DirectoryScraper.list(folder, cacheOnly = cacheOnly).getOrElse { return@withContext Result.failure(it) }
-            val category = Servers.categoryFor(folder)
+            val shelf = Servers.mergedAt(folder)
+            val entries = (if (shelf != null) Versions.listMerged(shelf.first, shelf.second, cacheOnly) else DirectoryScraper.list(folder, cacheOnly = cacheOnly))
+                .getOrElse { return@withContext Result.failure(it) }
+            val category = if (shelf != null) null else Servers.categoryFor(folder)
+            val shownName = Servers.shownName(folder)
             val videos = entries.filter { it.isVideo }
             val folders = entries.filter { it.isFolder }
-            val isGroupFolder = if (category?.circle == true) CircleFtp.isGroup(category, folder) else groupNameRegex.containsMatchIn(NameCleaner.decode(fallbackTitle)) || folder == category?.url
+            val isGroupFolder = if (shelf != null) true else if (category?.circle == true) CircleFtp.isGroup(category, folder) else groupNameRegex.containsMatchIn(NameCleaner.decode(fallbackTitle)) || folder == category?.url
             var seasons = if (!isGroupFolder && hasSeasonStructure(entries)) folders.filter { isSeasonName(it.name) } else emptyList()
 
             // Series whose season folders have unusual names: peek inside the first sub-folder.
@@ -246,15 +262,14 @@ class CatalogRepository(
 
             val title = NameCleaner.decode(fallbackTitle.ifBlank { folder.trimEnd('/').substringAfterLast('/') })
             if (videos.isEmpty() && seasons.isEmpty()) {
-                val gridItems = folders.map {
-                    MediaItem(it.name, it.url, posters.get(it.url), category?.name.orEmpty(), score = it.lastModifiedMs)
-                }
+                val gridItems = Versions.mergeTitles(folders.map {
+                    MediaItem(it.name, it.url, posters.get(it.url), shownName, score = it.lastModifiedMs)
+                })
                 val hasYears = gridItems.count { NameCleaner.year(it.title) != null } > gridItems.size / 2
                 val sorted = if (hasYears) {
-                    gridItems.sortedWith(compareByDescending<MediaItem> { NameCleaner.year(it.title) ?: "" }
-                        .thenBy(naturalOrder) { it.title })
+                    sortNatural(gridItems) { NameCleaner.year(it.title) ?: "" }
                 } else {
-                    gridItems.sortedWith(compareBy(naturalOrder) { it.title })
+                    sortNatural(gridItems) { "" }
                 }
                 return@withContext Result.success(FolderContent.Grid(sorted))
             }
@@ -273,7 +288,7 @@ class CatalogRepository(
             }
             Result.success(
                 FolderContent.Title(
-                    item = MediaItem(title, folder, poster, category?.name.orEmpty()),
+                    item = MediaItem(title, folder, poster, shownName),
                     seasons = seasons.sortedWith(compareBy(naturalOrder) { it.name }).map { Season(NameCleaner.decode(it.name), it.url) },
                     files = files,
                 )
@@ -297,11 +312,31 @@ class CatalogRepository(
         DirectoryScraper.list(parent).getOrNull().orEmpty()
             .filter { it.isFolder && DirectoryScraper.folderUrl(it.url) != folder }
             .shuffled(java.util.Random(folder.hashCode().toLong()))
-            .take(limit)
-            .map { MediaItem(it.name, it.url, posters.get(it.url), category.name) }
+            .take(limit + 4)
+            .map { MediaItem(it.name, it.url, posters.get(it.url), Servers.shownName(it.url)) }
+            .let { Versions.mergeTitles(it).take(limit) }
     }
 
     companion object {
+        private val runs = Regex("""\d+|\D+""")
+
+        /** Newest [group] first, then natural order; splits every title only once, as lists can hold thousands. */
+        private fun sortNatural(items: List<MediaItem>, group: (MediaItem) -> String): List<MediaItem> {
+            class Key(val item: MediaItem, val group: String, val parts: List<String>)
+            val keys = items.map { i -> Key(i, group(i), runs.findAll(i.title.lowercase()).map { r -> r.value.let { if (it[0].isDigit()) it.trimStart('0').ifEmpty { "0" } else it } }.toList()) }
+            return keys.sortedWith { a, b ->
+                var c = b.group.compareTo(a.group)
+                var i = 0
+                while (c == 0 && i < minOf(a.parts.size, b.parts.size)) {
+                    val x = a.parts[i]
+                    val y = b.parts[i]
+                    c = if (x[0].isDigit() && y[0].isDigit() && x.length != y.length) x.length - y.length else x.compareTo(y)
+                    i++
+                }
+                if (c != 0) c else a.parts.size - b.parts.size
+            }.map { it.item }
+        }
+
         /** "Episode 2" < "Episode 10". */
         val naturalOrder: Comparator<String> = Comparator { a, b ->
             val ra = Regex("""\d+|\D+""").findAll(a.lowercase()).map { it.value }.toList()

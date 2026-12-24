@@ -30,7 +30,7 @@ data class RowState(
 
 data class HomeUiState(
     val hero: List<MediaItem> = emptyList(),
-    val rows: List<RowState> = Servers.categories.map { RowState(it) },
+    val rows: List<RowState> = Servers.shown.map { RowState(it) },
 ) {
     val allFailed: Boolean get() = rows.all { it.failed && it.items.isEmpty() }
 }
@@ -66,7 +66,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         // DHAKA-FLIX first, then CircleFTP as those finish.
         val turn = Semaphore(9)
         _state.update { s -> s.copy(rows = s.rows.map { it.copy(loading = true, failed = false) }) }
-        Servers.categories.forEach { category ->
+        Servers.shown.forEach { category ->
             viewModelScope.launch {
                 val items = turn.withPermit { runCatching { container.catalog.categoryRow(category, force = force) }.getOrDefault(emptyList()) }
                 _state.update { s ->

@@ -250,13 +250,35 @@ class SearchRepository(
                     .thenBy { it.second.titleKey.length }
                     .thenByDescending { it.third }
             )
-            .distinctBy { it.second.titleKey + "|" + it.second.category }
-            .take(limit)
-            .map { (_, e, _) ->
-                val posterKey = if (e.isVideo) DirectoryScraper.parentUrl(e.url) else e.url
-                MediaItem(e.title, e.url, posters.get(posterKey), e.category, isVideo = e.isVideo, isSeries = e.isSeries)
+            .let { hits ->
+                // One result per title and year, however many servers and qualities have it.
+                val out = LinkedHashMap<String, MediaItem>()
+                for ((_, e, _) in hits) {
+                    val key = Versions.keyOf(e.title, e.isSeries) ?: "${e.titleKey}|${e.category}"
+                    val first = out[key]
+                    if (first == null) {
+                        if (out.size >= limit) break
+                        val posterKey = if (e.isVideo) DirectoryScraper.parentUrl(e.url) else e.url
+                        out[key] = MediaItem(e.title, e.url, posters.get(posterKey), Servers.shownName(e.url).ifEmpty { e.category }, isVideo = e.isVideo, isSeries = e.isSeries)
+                    } else if (!first.isVideo && !e.isVideo) {
+                        val had = Servers.categoryFor(first.url)?.circle == true
+                        val has = Servers.categoryFor(e.url)?.circle == true
+                        // DHAKA-FLIX's copy is the one opened first.
+                        if (had && !has) out[key] = first.copy(title = e.title, url = e.url, subtitle = Servers.shownName(e.url), poster = first.poster ?: posters.get(e.url), onBoth = true)
+                        else if (had != has && !first.onBoth) out[key] = first.copy(onBoth = true)
+                    }
+                }
+                out.values.toList()
             }
-            .toList()
+    }
+
+    init {
+        // Every indexed copy of a title, for the server choice.
+        Versions.indexLookup = { key, isSeries ->
+            val t = key.substringBeforeLast('|')
+            synchronized(entries) { entries.filter { !it.isVideo && it.isSeries == isSeries && it.titleKey.startsWith(t) } }
+                .filter { NameCleaner.titleKey(it.title) == key }.map { it.title to it.url }
+        }
     }
 
     /** Title suggestions for the typed prefix: titles whose words start with it, best first. */

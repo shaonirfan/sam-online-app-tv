@@ -50,6 +50,9 @@ class LibraryStore(context: Context) {
     fun lastWatchedUnder(folderUrl: String): WatchProgress? =
         _progress.value.values.filter { it.url.startsWith(folderUrl) }.maxByOrNull { it.updatedAt }
 
+    /** The same over all copies of a title. */
+    fun lastWatchedUnder(folderUrls: List<String>): WatchProgress? = folderUrls.mapNotNull { lastWatchedUnder(it) }.maxByOrNull { it.updatedAt }
+
     fun saveProgress(p: WatchProgress) {
         _progress.update { it + (p.url to p) }
         persistProgress()
@@ -62,9 +65,11 @@ class LibraryStore(context: Context) {
 
     /** One entry per title folder: the most recently watched, still in-progress episode. */
     fun continueWatching(all: Map<String, WatchProgress>): List<WatchProgress> =
-        all.values.filter { it.isInProgress }
-            .sortedByDescending { it.updatedAt }
+        all.values.sortedByDescending { it.updatedAt }
             .distinctBy { it.parentUrl.ifBlank { it.url } }
+            // Watched half on one server and half on the other: only the latest counts.
+            .distinctBy { p -> p.seriesTitle.ifBlank { p.title }.lowercase().ifBlank { p.url } }
+            .filter { it.isInProgress }
             .take(20)
 
     private fun loadList(): List<SavedTitle> = runCatching {

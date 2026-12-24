@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -87,7 +88,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class PlayerDialog { NONE, SUBTITLES, AUDIO, SPEED, ONLINE, SYNC }
+private enum class PlayerDialog { NONE, SUBTITLES, AUDIO, SPEED, SERVER, ONLINE, SYNC }
 
 private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -333,7 +334,10 @@ fun PlayerScreen(onExit: () -> Unit) {
         }
 
         controller.error?.let { message ->
-            ErrorOverlay(message, onRetry = { controller.retry() }, onBack = onExit)
+            ErrorOverlay(
+                message, onRetry = { controller.retry() }, onBack = onExit,
+                onOther = if (controller.versions.size > 1) ({ dialog = PlayerDialog.SERVER }) else null,
+            )
         }
 
         when (dialog) {
@@ -370,6 +374,19 @@ fun PlayerScreen(onExit: () -> Unit) {
                 title = "Audio",
                 options = remember(dialog) { controller.audioOptions() }.map { it.label to it.selected },
                 onSelect = { i -> controller.selectAudio(controller.audioOptions()[i]); dialog = PlayerDialog.NONE },
+                onDismiss = { dialog = PlayerDialog.NONE },
+            )
+            PlayerDialog.SERVER -> TrackDialog(
+                title = "Server",
+                options = controller.versions.mapIndexed { i, v -> v.label to (i == controller.currentVersion) },
+                onSelect = { i ->
+                    dialog = PlayerDialog.NONE
+                    if (i != controller.currentVersion) {
+                        val v = controller.versions[i]
+                        android.widget.Toast.makeText(context, "Opening from ${v.server}…", android.widget.Toast.LENGTH_SHORT).show()
+                        scope.launch { controller.switchTo(v)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() } }
+                    }
+                },
                 onDismiss = { dialog = PlayerDialog.NONE },
             )
             PlayerDialog.SPEED -> TrackDialog(
@@ -473,6 +490,9 @@ private fun ControlsOverlay(
                     ControlButton(Icons.Filled.SkipNext, "Next episode", label = "Next Episode") { controller.next(); onInteract() }
                 }
                 Spacer(Modifier.weight(1f))
+                if (controller.versions.size > 1) {
+                    ControlButton(Icons.Filled.Dns, "Server", label = "Server") { onDialog(PlayerDialog.SERVER) }
+                }
                 ControlButton(Icons.Filled.ClosedCaption, "Subtitles", label = "Subtitles") { onDialog(PlayerDialog.SUBTITLES) }
                 ControlButton(Icons.Filled.Audiotrack, "Audio", label = "Audio") { onDialog(PlayerDialog.AUDIO) }
                 ControlButton(
@@ -609,7 +629,7 @@ private fun UpNextCard(title: String, seconds: Int, onPlayNow: () -> Unit, onCan
 }
 
 @Composable
-private fun ErrorOverlay(message: String, onRetry: () -> Unit, onBack: () -> Unit) {
+private fun ErrorOverlay(message: String, onRetry: () -> Unit, onBack: () -> Unit, onOther: (() -> Unit)? = null) {
     val retryFocus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -619,6 +639,7 @@ private fun ErrorOverlay(message: String, onRetry: () -> Unit, onBack: () -> Uni
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 PrimaryActionButton("Try again", Icons.Filled.Replay10, onRetry, focusRequester = retryFocus)
+                if (onOther != null) SecondaryActionButton("Other server", Icons.Filled.Dns, onOther)
                 SecondaryActionButton("Back", Icons.Filled.SkipPrevious, onBack)
             }
         }

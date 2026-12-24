@@ -12,6 +12,8 @@ data class Category(
     /** CircleFTP: the first level holds years or languages, not titles. */
     val years: Boolean = false,
     val anyYear: Boolean = false,
+    /** For a category shown to the person: the sources merged into it. */
+    val members: List<Category> = emptyList(),
 ) {
     /** "English Movies · Circle" -> "English Movies", for places that show the source separately. */
     val shortName: String get() = name.removeSuffix(" · Circle")
@@ -47,6 +49,8 @@ data class MediaItem(
     val score: Long = 0L,
     /** From a series category (TV & Web Series, Anime, Korean); used by the search filter. */
     val isSeries: Boolean = false,
+    /** On DHAKA-FLIX as well as CircleFTP. */
+    val onBoth: Boolean = false,
 ) {
     val displayTitle: String get() = NameCleaner.displayTitle(title)
     val year: String? get() = NameCleaner.year(title)

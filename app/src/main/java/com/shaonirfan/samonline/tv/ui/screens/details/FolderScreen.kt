@@ -158,7 +158,7 @@ private fun DetailsContent(nav: NavController, vm: FolderViewModel, s: FolderUiS
     val progress by vm.progress.collectAsStateWithLifecycle()
     val item = s.content.item
     val isSeries = s.content.isSeries
-    val last = remember(progress) { vm.lastWatched() }
+    val last = remember(progress, s.versions, s.current) { vm.lastWatched() }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
@@ -256,6 +256,35 @@ private fun DetailsContent(nav: NavController, vm: FolderViewModel, s: FolderUiS
                             item.poster, item.displayTitle,
                             Modifier.width(230.dp).height(345.dp).align(Alignment.CenterVertically).clip(RoundedCornerShape(12.dp)),
                         )
+                    }
+                }
+
+                // ---------------------------------------------------------- servers
+                if (s.versions.size > 1) {
+                    item(key = "versions") {
+                        MinimalScrolling {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = Dimens.SafeHorizontal, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.focusRestorer(),
+                            ) {
+                                itemsIndexed(s.versions, key = { _, it -> it.url }) { _, v ->
+                                    FilterChip(
+                                        selected = v.url == s.current,
+                                        onClick = { vm.selectVersion(v) },
+                                        modifier = Modifier.rememberFocus(focus, "version|${v.url}"),
+                                        colors = FilterChipDefaults.colors(
+                                            selectedContainerColor = SamColors.Accent,
+                                            selectedContentColor = androidx.compose.ui.graphics.Color.White,
+                                            focusedContainerColor = androidx.compose.ui.graphics.Color.White,
+                                            focusedContentColor = androidx.compose.ui.graphics.Color.Black,
+                                            focusedSelectedContainerColor = androidx.compose.ui.graphics.Color.White,
+                                            focusedSelectedContentColor = androidx.compose.ui.graphics.Color.Black,
+                                        ),
+                                    ) { Text(v.label, style = MaterialTheme.typography.labelMedium) }
+                                }
+                            }
+                        }
                     }
                 }
 

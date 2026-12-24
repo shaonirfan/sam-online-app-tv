@@ -32,7 +32,20 @@ object NameCleaner {
             .replace(Regex("""\s*[(\[{][^)\]}]*$"""), "") // unbalanced "(TV Series" left after the cut
             .replace(Regex("""\s+"""), " ")
             .trim(' ', '-', '.', ',').trimEnd(' ', '-', '(', '[')
+            .replace(tvSuffix, "$1")
         return s.ifBlank { decode(raw).trim().trimEnd('/') }
+    }
+
+    private val tvSuffix = Regex("""(?i)(\S)\s+TV[ -]*(mini[ -]*)?series$""")
+
+    /** What copies of the same title have in common, whatever the server and quality: "title|first year". */
+    fun titleKey(raw: String): String? {
+        val t = normalizeForSearch(displayTitle(raw))
+        val all = yearRegex.findAll(decode(raw)).map { it.value }.toList()
+        val words = t.split(' ')
+        // The year that follows the title, not one that is part of it ("2012 (2009)").
+        val y = all.firstOrNull { it !in words } ?: if (all.size > 1) all.last() else all.firstOrNull()
+        return if (t.isNotEmpty() && y != null) "$t|$y" else null
     }
 
     fun looksLikeFile(raw: String): Boolean {

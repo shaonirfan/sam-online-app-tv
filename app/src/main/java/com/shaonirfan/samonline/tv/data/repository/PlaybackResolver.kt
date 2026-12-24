@@ -6,6 +6,7 @@ import com.shaonirfan.samonline.tv.data.model.FolderContent
 import com.shaonirfan.samonline.tv.data.model.MediaItem
 import com.shaonirfan.samonline.tv.data.model.NameCleaner
 import com.shaonirfan.samonline.tv.data.remote.DirectoryScraper
+import com.shaonirfan.samonline.tv.data.remote.Servers
 import com.shaonirfan.samonline.tv.player.PlayItem
 
 data class PlaybackPlan(val queue: List<PlayItem>, val index: Int, val positionMs: Long?)
@@ -20,7 +21,7 @@ class PlaybackResolver(
         val content = catalog.loadFolder(item.url, item.title, item.poster).getOrElse { return Result.failure(it) }
         val title = content as? FolderContent.Title
             ?: return Result.failure(IllegalStateException("Nothing playable in this folder"))
-        val last = library.lastWatchedUnder(DirectoryScraper.folderUrl(item.url))
+        val last = library.lastWatchedUnder(Versions.of(item.url, item.title).map { it.url })
         if (last != null) {
             val plan = siblingsQueue(last.url, NameCleaner.displayTitle(title.item.title), title.item.poster)
             return Result.success(plan)
@@ -32,6 +33,40 @@ class PlaybackResolver(
         }
         if (firstEpisodes.isEmpty()) return Result.failure(IllegalStateException("No video files found"))
         return Result.success(PlaybackPlan(toQueue(firstEpisodes, title.item), 0, null))
+    }
+
+    private class Numbers(val season: Int?, val episode: Int?)
+
+    private fun numbers(url: String): Numbers {
+        val file = NameCleaner.decode(url.substringAfterLast('/'))
+        Regex("""(?i)s(\d{1,2})\s*[ ._-]*e(\d{1,3})""").find(file)?.let { return Numbers(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
+        val folder = NameCleaner.decode(url.substringBeforeLast('/').substringAfterLast('/'))
+        val season = Regex("""(?i)(?:season|\bs)\s*(\d{1,2})\b""").find(folder)?.groupValues?.get(1)?.toInt()
+        val episode = Regex("""^Episode (\d+)$""").find(NameCleaner.episodeLabel(file, 0))?.groupValues?.get(1)?.toInt()?.takeIf { it > 0 }
+        return Numbers(season, episode)
+    }
+
+    /** The same film or episode in another copy of the title. Fails when that copy doesn't have it. */
+    suspend fun sameOn(version: Version, playingUrl: String, poster: String?, at: Int): Result<PlaybackPlan> {
+        val c = catalog.loadFolder(version.url, version.title, poster).getOrElse { return Result.failure(it) } as? FolderContent.Title
+            ?: return Result.failure(IllegalStateException("Nothing playable there"))
+        if (Servers.categoryFor(playingUrl)?.isSeries != true && c.files.isNotEmpty() && c.seasons.isEmpty()) {
+            return Result.success(PlaybackPlan(toQueue(c.files, c.item), if (at in c.files.indices) at else 0, null))
+        }
+        val want = numbers(playingUrl)
+        val lists = c.seasons
+            .filter { s -> want.season == null || Regex("\\d{1,2}").find(NameCleaner.displayTitle(s.name))?.value?.toInt() == want.season }
+            .map { catalog.episodes(it).getOrDefault(emptyList()) }
+        for (eps in listOf(c.files) + lists) {
+            val i = eps.indexOfFirst { e ->
+                val n = numbers(e.url)
+                want.episode != null && n.episode == want.episode && (n.season == null || want.season == null || n.season == want.season)
+            }
+            if (i >= 0) return Result.success(PlaybackPlan(toQueue(eps, c.item), i, null))
+        }
+        val first = (listOf(c.files) + lists).firstOrNull { it.isNotEmpty() }
+        if (want.episode == null && first != null && at in first.indices) return Result.success(PlaybackPlan(toQueue(first, c.item), at, null))
+        return Result.failure(IllegalStateException("This episode isn't on ${version.server}"))
     }
 
     fun toQueue(episodes: List<Episode>, title: MediaItem): List<PlayItem> =
