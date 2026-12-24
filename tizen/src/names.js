@@ -53,7 +53,7 @@ export function episodeLabel(raw, fallback) {
 }
 
 export function normalize(input) {
-  return decode(input).toLowerCase().replace(/[._\-()+\[\]{}:,'!&]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return decode(input).toLowerCase().replace(/[._\-()+\[\]{}:,'!&·•–—‘’“”]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** "Episode 2" < "Episode 10". */

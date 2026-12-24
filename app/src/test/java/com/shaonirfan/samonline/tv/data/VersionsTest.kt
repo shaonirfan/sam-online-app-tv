@@ -96,6 +96,7 @@ class VersionsTest {
         assertEquals(k("Liar TV Series (2017– )"), k("Liar (TV Series 2017-)"))
         assertEquals(k("2012 (2009) 1080p"), k("2012 (2009) BluRay 720p"))
         assertNotEquals(k("Luca (2019) Malayalam"), k("Luca (2021) 1080p"))
+        assertEquals(k("WALL·E (2008) 1080p BluRay [Dual Audio]"), k("Wall-E (2008) 720p (Dual Audio)"))
         assertNull(k("No Year Here"))
         assertEquals(
             listOf("2024", "2024", "1995 & Before", "1994 & Before", null, null, null),

@@ -8,7 +8,7 @@ import { getPoster, idbGet, idbSet } from './store.js';
 
 const GROUP = /(★|\s[—–-]\s|^\(?\d{4}\)?(\s|$|-)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^[a-z0-9#]$|^(tv\s+)?(movies|series|collection|dubbed|1080p|720p|4k|hindi|english|bangla|korean|anime|cartoon)\b)/i;
 const DAY = 864e5;
-const sources = () => origins.map((c) => c.id).join();
+const sources = () => origins.map((c) => c.id).join() + '#2'; // the number changes when titles are cleaned differently
 
 let entries = [], loading = null, building = null;
 export const state = { ready: false, building: false, count: 0, builtAt: 0 };

@@ -216,7 +216,7 @@ try:
         # Samsung path: AVPlay draws on a plane *behind* the page, so every pixel over the video must be see-through.
         tv = ctx.new_page(); tv.on("pageerror", lambda e: errors.append(str(e)))
         tv.add_init_script("window.SAM_PREVIEW=" + json.dumps(PREVIEW) + """;(()=>{let st='NONE';window.webapis={avplay:{getState:()=>st,open(){st='IDLE'},close(){st='NONE'},stop(){st='IDLE'},
-          setListener(){},setDisplayRect(...a){window.rect=a;window.objAtRect=!!document.querySelector('object[type="application/avplayer"]')},setDisplayMethod(){},prepareAsync(ok){setTimeout(()=>{st='READY';ok()},50)},
+          setListener(){},setDisplayRect(...a){window.rect=a;window.objAtRect=!!document.querySelector('object[type="application/avplayer"]')},setDisplayMethod(){},prepareAsync(ok,bad){setTimeout(()=>{if(window.refuse){bad({name:'PLAYER_ERROR_NOT_SUPPORTED_FILE'});return}st='READY';ok()},50)},
           play(){st='PLAYING'},pause(){st='PAUSED'},seekTo(t,ok){setTimeout(ok,20)},getCurrentTime:()=>60000,getDuration:()=>5400000,getTotalTrackInfo:()=>[],getCurrentStreamInfo:()=>[],suspend(){},restore(){}}}})()""")
         tv.goto(app); tv.wait_for_function("document.querySelectorAll('.home .card').length>12"); tv.wait_for_timeout(1500)
         press = lambda c: tv.evaluate("c=>{for(const t of ['keydown','keyup']){const e=new Event(t,{bubbles:true,cancelable:true});e.keyCode=c;document.body.dispatchEvent(e)}}", c)
@@ -227,7 +227,19 @@ try:
         check("page is see-through over the video", hi == 0, f"alpha {lo}-{hi}, centre {im.getpixel((960, 540))}")
         check("AVPlay surface exists before it is used", tv.evaluate("window.objAtRect") and tv.evaluate("window.rect.join()") == "0,0,1920,1080")
         press(10009); tv.wait_for_timeout(200); press(10009); tv.wait_for_timeout(600)
-        check("page is solid again after the player", tv.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(11, 11, 15)" and not tv.evaluate("!!document.querySelector('object')")); tv.close()
+        check("page is solid again after the player", tv.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(11, 11, 15)" and not tv.evaluate("!!document.querySelector('object')"))
+        # An MKV the TV's player refuses is played by the app itself.
+        tv.reload(); tv.wait_for_function("document.querySelectorAll('.home .card').length>12"); tv.wait_for_timeout(1500); tv.evaluate("window.refuse=true")
+        for c in (37, 38, 38, 13): press(c); tv.wait_for_timeout(260)
+        for ch in "dune": press(ord(ch.upper()))
+        tv.wait_for_function("document.querySelector('.results .card')", timeout=90000); tv.wait_for_timeout(600)
+        for c in (39, 39, 39, 39, 39, 39, 13): press(c); tv.wait_for_timeout(200)
+        tv.wait_for_timeout(900)
+        for c in (40, 39, 13): press(c); tv.wait_for_timeout(300)
+        tv.wait_for_timeout(700); press(38); tv.wait_for_timeout(200); press(13)
+        try: tv.wait_for_function("document.querySelector('.own-video')&&document.querySelector('.own-video').currentTime>1", timeout=12000); done = True
+        except Exception: done = False
+        check("a refused MKV still plays", done and not tv.evaluate("!!document.querySelector('.pfail.show')"), tv.evaluate("document.querySelector('.pfail')&&document.querySelector('.pfail').textContent")); tv.close()
         check("no script errors", not errors, errors[:3]); ctx.close()
 finally:
     mock.terminate()

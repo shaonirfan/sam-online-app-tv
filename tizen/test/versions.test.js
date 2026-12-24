@@ -46,6 +46,7 @@ test('title keys agree across naming styles', () => {
   assert.equal(titleKey('Liar TV Series (2017– )'), titleKey('Liar (TV Series 2017-)'));
   assert.equal(titleKey('2012 (2009) 1080p'), titleKey('2012 (2009) BluRay 720p'));
   assert.notEqual(titleKey('Luca (2019) Malayalam'), titleKey('Luca (2021) 1080p'));
+  assert.equal(titleKey('WALL·E (2008) 1080p BluRay [Dual Audio]'), titleKey('Wall-E (2008) 720p (Dual Audio)'));
   assert.equal(titleKey('No Year Here'), null);
   assert.deepEqual(['(2024) 1080p', '2024', '(1995) & Before', '1994& Before', '2012 (2009) 1080p', '1917 One Year (2017)', 'Arabic'].map(shelfOf), ['2024', '2024', '1995 & Before', '1994 & Before', null, null, null]);
 });

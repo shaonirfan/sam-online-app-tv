@@ -119,7 +119,7 @@ class SearchRepository(
         return out to builtAt
     }
 
-    private fun sources() = Servers.categories.joinToString(",") { it.id }
+    private fun sources() = Servers.categories.joinToString(",") { it.id } + "#2" // the number changes when titles are cleaned differently
 
     private fun parseLegacyJson(text: String): Pair<List<SearchIndexEntry>, Long> {
         val o = JSONObject(text)

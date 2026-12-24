@@ -68,7 +68,7 @@ object NameCleaner {
 
     fun normalizeForSearch(input: String): String =
         decode(input).lowercase()
-            .replace(Regex("""[._\-()+\[\]{}:,'!&]+"""), " ")
+            .replace(Regex("""[._\-()+\[\]{}:,'!&·•–—‘’“”]+"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
 }

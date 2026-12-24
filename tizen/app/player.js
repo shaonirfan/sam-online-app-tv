@@ -22,6 +22,7 @@ export const lastError = { text: '', subs: '', seek: '' }; // shown under Settin
 export function explainError(code) {
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
   if (/NO_SUCH_FILE|INVALID_URI|NOT_FOUND/i.test(code)) return 'This file is no longer available on the server.';
+  if (/DID_NOT_START/.test(code)) return "This video didn't start.";
   if (/SEEK/i.test(code)) return "This TV can't jump to that point in this file.";
   if (/NOT_SUPPORTED|UNSUPPORTED|CODEC|FORMAT/i.test(code)) return "This TV can't play this video's format.";
   return 'Playback error (' + code + ')';
@@ -142,6 +143,8 @@ export class PlayerScreen {
       if (gen !== this.gen || this.dead) return;
       if (f && !f.indexed && playable(f)) this.useOwn(f, 0);
     }
+    this.wantStart = start || 0;
+    this.openedAt = Date.now();
     this.backend.open(url, start || 0);
     // Subtitles load alongside the video: a slow folder never delays the start.
     this.inside = undefined;
@@ -209,13 +212,24 @@ export class PlayerScreen {
   hideUpNext() { clearInterval(this.countdown); this.upRow = null; this.upnext.classList.remove('show'); }
 
   onError(code) {
+    // Before giving up on an MKV the TV's player refuses, try the app's own reader once.
+    if (this.fallback !== this.gen && !(this.backend instanceof MseBackend)) {
+      const gen = this.fallback = this.gen, at = this.ready ? this.lastPos || 0 : this.wantStart || 0;
+      this.setBuffering(true);
+      this.header.catch(() => null).then((f) => {
+        if (gen !== this.gen || this.dead) return;
+        this.mkv = this.mkv || f;
+        if (f && this.ownReaderAt(at)) { lastError.text = code + ' (played by the own reader) · ' + this.item.url.replace(/^.*\//, ''); this.openedAt = Date.now(); } else this.onError(code);
+      });
+      return;
+    }
     lastError.text = code + ' · ' + this.item.url.replace(/^.*\//, '');
     this.error = code;
     this.setBuffering(false);
     this.save();
     this.cues = null; this.drawSub(''); this.closeStream(); this.drawPicture(null);
     this.failRow = new Row({ key: 'f', cls: 'buttons', pad: 0 });
-    const at = this.lastPos || 0;
+    const at = this.ready ? this.lastPos || 0 : this.wantStart || 0;
     this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), this.copies && this.copies.length > 1 ? button('Other server', 'server', () => this.serverMenu()) : null, button('Back', 'prev', () => this.exit())].filter(Boolean));
     this.fail.textContent = '';
     [h('h2', '', 'Playback problem'), h('p', '', explainError(code)), this.failRow.el].forEach((e) => this.fail.appendChild(e));
@@ -261,6 +275,7 @@ export class PlayerScreen {
 
   /** A jump that never gets going again must not leave a frozen picture. */
   checkSeek() {
+    if (!this.ready && !this.error && this.openedAt && Date.now() - this.openedAt > 25000) { this.openedAt = 0; this.onError('PLAYER_ERROR_DID_NOT_START'); return; }
     const w = this.watch;
     if (!w || !this.ready || this.ended || this.error) return;
     const t = this.backend.time();
