@@ -8,7 +8,7 @@ import * as search from '../src/search.js';
 import * as store from '../src/store.js';
 import * as online from '../src/opensubtitles.js';
 import { language } from '../src/tracks.js';
-import { checkUpdate, deviceInfo, version } from './platform.js';
+import { checkUpdate, deviceInfo, extraSettings, installUpdate, thisDevice, version } from './platform.js';
 import { lastError } from './player.js';
 import { Grid, Row, Stack, backdrop, button, chip, clearPosterMemory, formDialog, formatDuration, h, icon, loading, messageDialog, posterBox, posterCard, progressStrip, resolvePoster, toast } from './ui.js';
 
@@ -23,7 +23,7 @@ const cardItem = (nav, item, opt) => {
 function errorState(message, retry) {
   const row = new Row({ key: 'e', cls: 'buttons', pad: 0 });
   if (retry) row.set([button('Try again', 'refresh', retry, true)]);
-  const el = h('div', 'center error', [icon('error', 112), h('p', '', message), h('p', 'muted', 'Make sure this TV is on a SAM Online / BDIX connection.'), row.el]);
+  const el = h('div', 'center error', [icon('error', 112), h('p', '', message), h('p', 'muted', 'Make sure this ' + thisDevice + ' is on a SAM Online / BDIX connection.'), row.el]);
   return { el, row };
 }
 
@@ -182,7 +182,7 @@ const KEYS = [
 
 export class SearchScreen {
   constructor(nav) {
-    this.nav = nav; this.name = 'search'; this.query = ''; this.filter = 0; this.results = []; this.r = 1; this.c = 0; this.side = 'keys';
+    this.nav = nav; this.name = 'search'; this.wide = thisDevice === 'PC'; this.query = ''; this.filter = 0; this.results = []; this.r = 1; this.c = 0; this.side = 'keys';
     this.box = h('span', 'q');
     this.ime = h('input', 'hiddenime');
     this.ime.setAttribute('autocomplete', 'off');
@@ -197,11 +197,11 @@ export class SearchScreen {
     this.none = h('div', 'none');
     this.stack.content.appendChild(this.none);
     this.grid = this.stack.add(new Grid({
-      key: 'g', cols: 4, w: 210, h: 400, gapX: 28, gapY: 24, left: 32, tail: 60,
+      key: 'g', cols: this.wide ? 6 : 4, w: this.wide ? 242 : 210, h: this.wide ? 448 : 400, gapX: 28, gapY: 24, left: 32, tail: 60,
       render: (it) => posterCard(it, { caption: (year(it.title) ? year(it.title) + ' · ' : '') + (it.both ? '2 servers' : it.subtitle) }),
       ok: (it) => nav.open(it), play: (it) => nav.quickPlay(it),
     }));
-    this.el = h('div', 'screen search', [left, this.hint, this.stack.el]);
+    this.el = h('div', 'screen search' + (this.wide ? ' wide' : ''), [left, this.hint, this.stack.el]);
     this.setQuery('');
   }
   show() {
@@ -253,6 +253,7 @@ export class SearchScreen {
     else if (id === 'clear') this.setQuery('');
     else if (id === 'ime') { this.ime.value = this.query; this.ime.focus(); } else this.setQuery(this.query + id);
   }
+  pointed() { if (this.side !== 'results') { this.side = 'results'; this.paintKey(); } }
   paintKey() { this.keys.forEach((r, i) => r.forEach((k, j) => k.el.classList.toggle('focus', !!this.active && this.side === 'keys' && i === this.r && j === this.c))); }
   focus() { this.active = true; if (this.side === 'results' && this.stack.canFocus) this.stack.focus(this.stack.zi); else { this.side = 'keys'; this.paintKey(); } }
   blur() { this.active = false; this.stack.blur(); this.paintKey(); }
@@ -261,8 +262,14 @@ export class SearchScreen {
     if (k === 'erase') { this.press('backspace'); return true; }
     if (this.side === 'results') {
       if (this.stack.handle(k)) return true;
-      if (k === 'left') { this.stack.blur(); this.side = 'keys'; this.paintKey(); return true; }
+      if (k === (this.wide ? 'up' : 'left')) { this.stack.blur(); this.side = 'keys'; this.paintKey(); return true; }
+      if (this.wide) return false;
       return k === 'up';
+    }
+    if (this.wide) {
+      if (k === 'left') return false;
+      if (/^(down|right|ok)$/.test(k) && this.results.length) { this.side = 'results'; this.stack.focus(this.stack.zi); }
+      return true;
     }
     const start = (r, c) => this.keys[r].slice(0, c).reduce((n, x) => n + x.span, 0);
     if (k === 'up' || k === 'down') {
@@ -574,6 +581,7 @@ export class FolderScreen {
 
 // ==================================================================== Settings
 const nameOf = (list, v) => (list.filter((x) => x[0] === v)[0] || [v, language(v) || v])[1];
+const PRESS = thisDevice === 'PC' ? '(click to change)' : '(press OK to change)', PRESS_CHECK = thisDevice === 'PC' ? 'click to check for a new version' : 'press OK to check for a new version';
 const nextOf = (list, v) => list[(list.map((x) => x[0]).indexOf(v) + 1) % list.length][0];
 
 export class SettingsScreen {
@@ -593,15 +601,24 @@ export class SettingsScreen {
     const built = ix.builtAt ? new Date(ix.builtAt).toLocaleString() : 'never';
     this.grid.set([
       toggle('autoplayNext', 'Autoplay next episode', 'Starts the next episode when one ends'),
-      { title: 'Audio language: ' + nameOf(store.LANG_AUDIO, s.audioLanguage), sub: 'Plays this language when a video has it (press OK to change)', go: () => set('audioLanguage', nextOf(store.LANG_AUDIO, s.audioLanguage)) },
-      { title: 'Subtitle language: ' + nameOf(store.LANG_SUBS, s.subtitleLanguage), sub: 'Turns on subtitles in this language when available (press OK to change)', go: () => set('subtitleLanguage', nextOf(store.LANG_SUBS, s.subtitleLanguage)) },
+      { title: 'Audio language: ' + nameOf(store.LANG_AUDIO, s.audioLanguage), sub: 'Plays this language when a video has it ' + PRESS, go: () => set('audioLanguage', nextOf(store.LANG_AUDIO, s.audioLanguage)) },
+      { title: 'Subtitle language: ' + nameOf(store.LANG_SUBS, s.subtitleLanguage), sub: 'Turns on subtitles in this language when available ' + PRESS, go: () => set('subtitleLanguage', nextOf(store.LANG_SUBS, s.subtitleLanguage)) },
+      ...extraSettings(() => this.paint()),
       toggle('heroAutoRotate', 'Rotate the home hero', 'Auto-advance the featured titles'),
       { title: 'Subtitles account (OpenSubtitles)', sub: !online.isConfigured() ? 'Online subtitles are not available in this build' : s.osUser ? 'Logged in as ' + s.osUser : 'Not logged in: 5 online subtitle downloads a day. Log in for 20.', go: () => { if (online.isConfigured()) this.account(); } },
       { title: 'Rebuild search index', sub: ix.building ? 'Indexing… ' + ix.count + ' titles' : ix.count + ' titles · last built ' + built, go: () => { search.rebuild(); toast('Rebuilding the search index in the background'); } },
       { title: 'Refresh library & posters', sub: 'Clears saved listings and posters (' + store.posterCount() + ' posters saved)', go: () => { scraper.clearListings(); store.clearPosters(); clearPosterMemory(); toast('Caches cleared'); } },
-      { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · install the new one from your computer or phone, the same way as before' : 'Version ' + version + ' · ' + (!u ? 'press OK to check for a new version' : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => this.check() },
-      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : '') + (lastError.seek ? '\nForwarding: ' + lastError.seek : ''), [{ label: 'Close', icon: 'close' }]) },
+      { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · ' + (installUpdate ? this.part || 'click to install it now' : 'install the new one from your computer or phone, the same way as before') : 'Version ' + version + ' · ' + (!u ? PRESS_CHECK : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => (installUpdate && u && u.newer ? this.install() : this.check()) },
+      { title: 'About this ' + thisDevice, sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this ' + thisDevice, deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : '') + (lastError.seek ? '\nForwarding: ' + lastError.seek : ''), [{ label: 'Close', icon: 'close' }]) },
     ]);
+  }
+  async install() {
+    if (this.installing) return;
+    this.installing = true;
+    const say = (t) => { this.part = t; this.paint(); };
+    say('downloading…');
+    try { await installUpdate((f) => say('downloading… ' + Math.round(f * 100) + '%')); this.part = 'installing…'; } catch (e) { say(null); toast("Couldn't update: " + e.message, 5000); }
+    this.installing = false;
   }
   async check() {
     this.update = { checking: true };
