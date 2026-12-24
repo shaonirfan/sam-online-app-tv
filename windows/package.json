@@ -16,7 +16,8 @@
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "fflate": "^0.8.4"
   },
   "build": {
     "appId": "com.shaonirfan.samonline.windows",

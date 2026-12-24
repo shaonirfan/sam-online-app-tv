@@ -8,7 +8,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), tv =
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 rmSync(out, { recursive: true, force: true }); mkdirSync(out);
 await build({
-  entryPoints: [path.join(root, 'app/desktop.js')], bundle: true, minify: !process.env.DEBUG, charset: 'utf8', target: 'chrome140', format: 'iife', outfile: path.join(out, 'app.js'),
+  entryPoints: [path.join(root, 'app/desktop.js')], bundle: true, minify: !process.env.DEBUG, charset: 'utf8', target: 'chrome140', format: 'iife', nodePaths: [path.join(root, 'node_modules')], outfile: path.join(out, 'app.js'),
   define: { __VERSION__: JSON.stringify(version), __OS_KEY__: JSON.stringify(process.env.OPENSUBTITLES_API_KEY || '') },
   plugins: [{ name: 'windows', setup(b) { b.onResolve({ filter: /\/(platform|backends)\.js$/ }, (a) => ({ path: path.join(root, 'app', path.basename(a.path)) })); } }],
 });

@@ -142,7 +142,7 @@ try:
         except Exception: pass  # the window is gone before it can answer
         proc.wait(15); time.sleep(1)
         left = subprocess.run(["tasklist"] if WIN else ["ps", "-A"], capture_output=True, text=True).stdout
-        check("closes completely", "mpv" not in left)
+        check("closes completely", not [l for l in left.splitlines() if "mpv" in l and "defunct" not in l], left)
 finally:
     if proc.poll() is None: proc.kill()
 print(f"\n{len(fails)} failed: {fails}" if fails else "\nAll checks passed"); sys.exit(1 if fails else 0)
