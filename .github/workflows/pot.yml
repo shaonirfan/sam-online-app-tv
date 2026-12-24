@@ -1,0 +1,17 @@
+name: PotPlayer check
+on: { push: { branches: [ windows-pot ] } }
+jobs:
+  t:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - shell: bash
+        run: |
+          choco install ffmpeg potplayer --no-progress -y --ignore-checksums | tail -25
+          pip install -q pillow
+          python .github/pot/diag.py shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots }
