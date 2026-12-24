@@ -88,6 +88,8 @@ object DirectoryScraper {
         timeoutMs: Int = 15_000,
         useCache: Boolean = true,
         cacheOnly: Boolean = false,
+        /** Opened by the person: always really asked, and once more if the line drops. */
+        force: Boolean = false,
     ): Result<List<RemoteEntry>> =
         withContext(Dispatchers.IO) {
             val base = folderUrl(url)
@@ -96,26 +98,32 @@ object DirectoryScraper {
             }
             // A category on several servers reads as one folder; servers that don't answer are left out.
             Servers.rootsOf(base)?.let { roots ->
-                val parts = coroutineScope { roots.map { async { list(it, timeoutMs, useCache) } }.awaitAll() }
+                val parts = coroutineScope { roots.map { async { list(it, timeoutMs, useCache, force = force) } }.awaitAll() }
                 val good = parts.mapNotNull { it.getOrNull() }
                 return@withContext if (good.isEmpty()) parts.first() else Result.success(merge(good))
             }
             if (useCache) cached(base)?.let { return@withContext Result.success(it) }
-            fetch(base, timeoutMs).recoverCatching { e -> saved(base) ?: throw e }
+            var r = fetch(base, timeoutMs, force)
+            if (force && r.exceptionOrNull().let { it is java.io.IOException && it !is org.jsoup.HttpStatusException }) {
+                kotlinx.coroutines.delay(700)
+                r = fetch(base, timeoutMs, true)
+            }
+            r.recoverCatching { e -> saved(base) ?: throw e }
         }
 
     private fun merge(parts: List<List<RemoteEntry>>): List<RemoteEntry> =
         parts.singleOrNull() ?: parts.flatten().sortedWith(compareByDescending<RemoteEntry> { it.isFolder }.thenBy { it.name.lowercase() })
 
-    /** host -> time until which it isn't asked again, so a dead server can't hold up the others. */
-    private val down = ConcurrentHashMap<String, Long>()
+    private class Silent { var failures = 0; var until = 0L }
+    /** Three failures in a row: background work leaves the server alone for a minute, so it can't hold up the others. */
+    private val down = ConcurrentHashMap<String, Silent>()
 
-    private suspend fun fetch(base: String, timeoutMs: Int): Result<List<RemoteEntry>> =
+    private suspend fun fetch(base: String, timeoutMs: Int, force: Boolean): Result<List<RemoteEntry>> =
         withContext(Dispatchers.IO) {
             val host = URL(base).authority
             runCatching {
                 val doc = network.withPermit {
-                    if (System.currentTimeMillis() < (down[host] ?: 0L)) throw java.io.IOException("Can't reach the server")
+                    if (!force && System.currentTimeMillis() < (down[host]?.until ?: 0L)) throw java.io.IOException("Can't reach the server")
                     Jsoup.connect(base)
                         .userAgent(Servers.USER_AGENT)
                         .timeout(timeoutMs)
@@ -165,7 +173,8 @@ object DirectoryScraper {
             }.onFailure { e ->
                 val now = System.currentTimeMillis()
                 if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.NoRouteToHostException || e is java.net.UnknownHostException) {
-                    if ((down[host] ?: 0L) < now) down[host] = now + 60_000
+                    val d = down.getOrPut(host) { Silent() }
+                    synchronized(d) { if (now >= d.until && ++d.failures >= 3) d.until = now + 60_000 }
                 }
             }
         }

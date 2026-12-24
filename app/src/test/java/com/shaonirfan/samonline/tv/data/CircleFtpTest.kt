@@ -32,6 +32,8 @@ class CircleFtpTest {
     private val saved = Servers.categories
     private val api = CircleFtp.api
     private lateinit var b: String
+    @Volatile private var drop = 0
+    @Volatile private var asked = 0
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private val pages = mapOf(
@@ -56,6 +58,8 @@ class CircleFtpTest {
         kotlin.concurrent.thread(isDaemon = true) {
             while (!server.isClosed) {
                 val c = runCatching { server.accept() }.getOrNull() ?: break
+                asked++
+                if (drop > 0) { drop--; c.setSoLinger(true, 0); c.close(); continue }
                 kotlin.concurrent.thread(isDaemon = true) { runCatching { c.use { answer(it) } } }
             }
         }
@@ -149,5 +153,19 @@ class CircleFtpTest {
         assertEquals("Kaiju No. 8", CircleFtp.posterQuery("Kaiju No. 8 (TV Series 2024-) Anime"))
         assertEquals("(2024)", NameCleaner.displayTitle("(2024) 1080p"))
         assertEquals(16, CircleFtp.categories.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun droppedConnections() = runBlocking {
+        drop = 1
+        DirectoryScraper.list("$b/b/")
+        assertTrue("one failure doesn't block the server", DirectoryScraper.list("$b/a/").isSuccess)
+        drop = 1
+        assertTrue("opening something retries by itself", DirectoryScraper.list("$b/a/2025/", force = true).isSuccess)
+        // Nothing listens there: after three failures background work stops asking, the person still can.
+        val dead = "http://127.0.0.1:9/x"
+        repeat(3) { assertTrue(DirectoryScraper.list("$dead$it/").isFailure) }
+        assertEquals("Can't reach the server", DirectoryScraper.list("${dead}4/").exceptionOrNull()?.message)
+        assertTrue(DirectoryScraper.list("${dead}5/", force = true).exceptionOrNull() is java.net.ConnectException)
     }
 }

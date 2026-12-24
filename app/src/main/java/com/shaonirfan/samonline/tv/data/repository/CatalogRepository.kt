@@ -243,7 +243,7 @@ class CatalogRepository(
         withContext(Dispatchers.IO) {
             val folder = DirectoryScraper.folderUrl(url)
             val shelf = Servers.mergedAt(folder)
-            val entries = (if (shelf != null) Versions.listMerged(shelf.first, shelf.second, cacheOnly) else DirectoryScraper.list(folder, cacheOnly = cacheOnly))
+            val entries = (if (shelf != null) Versions.listMerged(shelf.first, shelf.second, cacheOnly) else DirectoryScraper.list(folder, cacheOnly = cacheOnly, force = !cacheOnly))
                 .getOrElse { return@withContext Result.failure(it) }
             val category = if (shelf != null) null else Servers.categoryFor(folder)
             val shownName = Servers.shownName(folder)
@@ -296,7 +296,7 @@ class CatalogRepository(
         }
 
     suspend fun episodes(season: Season, cacheOnly: Boolean = false): Result<List<Episode>> = withContext(Dispatchers.IO) {
-        DirectoryScraper.list(season.url, cacheOnly = cacheOnly).map { entries ->
+        DirectoryScraper.list(season.url, cacheOnly = cacheOnly, force = !cacheOnly).map { entries ->
             entries.filter { it.isVideo }.sortedWith(compareBy(naturalOrder) { it.name }).mapIndexed { i, e ->
                 Episode(NameCleaner.episodeLabel(e.name, i + 1), e.url, i, e.sizeLabel)
             }

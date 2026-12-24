@@ -103,7 +103,7 @@ object Versions {
         if (parts.isNotEmpty() && parts.all { it.isFailure }) parts.first() else Result.success(parts.flatMap { it.getOrDefault(emptyList()) })
     }
 
-    private suspend fun folders(url: String, cacheOnly: Boolean) = DirectoryScraper.list(url, cacheOnly = cacheOnly).map { l -> l.filter { it.isFolder } }
+    private suspend fun folders(url: String, cacheOnly: Boolean) = DirectoryScraper.list(url, cacheOnly = cacheOnly, force = !cacheOnly).map { l -> l.filter { it.isFolder } }
 
     /** Entries of a merged category (shelves for movies, titles for series) or of one shelf. */
     suspend fun listMerged(category: Category, group: String?, cacheOnly: Boolean = false): Result<List<RemoteEntry>> {

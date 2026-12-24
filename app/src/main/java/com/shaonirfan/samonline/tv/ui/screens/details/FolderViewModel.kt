@@ -12,6 +12,7 @@ import com.shaonirfan.samonline.tv.data.model.MediaItem
 import com.shaonirfan.samonline.tv.data.model.SavedTitle
 import com.shaonirfan.samonline.tv.data.model.WatchProgress
 import com.shaonirfan.samonline.tv.data.remote.DirectoryScraper
+import com.shaonirfan.samonline.tv.data.remote.Servers
 import com.shaonirfan.samonline.tv.data.repository.PlaybackPlan
 import com.shaonirfan.samonline.tv.data.repository.Version
 import com.shaonirfan.samonline.tv.data.repository.Versions
@@ -94,8 +95,20 @@ class FolderViewModel(
             container.catalog.loadFolder(url, title, posterHint)
                 .onSuccess { fresh -> if (fresh != saved) apply(fresh, "network", started) }
                 .onFailure { e ->
-                    if (saved == null) _state.value = FolderUiState.Error(e.localizedMessage ?: "Couldn't open this folder")
-                    else TestLog.mark("offline", "title" to NameCleaner.displayTitle(title))
+                    if (saved == null) {
+                        // The other server may have it too.
+                        val here = DirectoryScraper.folderUrl(url)
+                        for (v in copies.filter { it.url != here }) {
+                            val c = container.catalog.loadFolder(v.url, v.title, posterHint).getOrNull() as? FolderContent.Title ?: continue
+                            url = v.url
+                            title = v.title
+                            apply(c, "other_server", started)
+                            return@launch
+                        }
+                        val who = if (Servers.mergedAt(here) != null) "The servers aren't" else "${Servers.serverName(here)} isn't"
+                        val offline = e is java.io.IOException && e !is org.jsoup.HttpStatusException
+                        _state.value = FolderUiState.Error(if (offline) "$who answering right now." else e.localizedMessage ?: "Couldn't open this folder")
+                    } else TestLog.mark("offline", "title" to NameCleaner.displayTitle(title))
                 }
         }
     }
