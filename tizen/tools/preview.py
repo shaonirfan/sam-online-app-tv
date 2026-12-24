@@ -167,6 +167,12 @@ try:
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); check("subtitles inside the MKV on by themselves", "Inside line" in text(".subs"), text(".subs"))
         page.evaluate("document.querySelector('video').currentTime=802"); page.wait_for_timeout(1500); check("right line after a jump", "Inside line 201" in text(".subs"), text(".subs"))
         key("cc"); page.wait_for_timeout(300); check("inside tracks in the menu", "Japanese · ASS|English · SRT" in text(".opt"), text(".opt")); shot("27-inside"); key("up", "ok"); page.wait_for_timeout(1500); check("switching to the other track", "Inside line" in text(".subs"), text(".subs"))
+        # Same film with the index hidden, like some real releases.
+        d2 = bytearray(inner.read_bytes()); i = d2.find(bytes.fromhex("53ab841c53bb6b")); d2[i + 3] = 0x1D; inner.write_bytes(d2)
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.evaluate("document.querySelector('video').currentTime=402"); page.wait_for_timeout(2500)
+        check("no index: subtitles still come", text(".subs").startswith(("Inside line 101", "Inside line 102")), text(".subs")); page.wait_for_timeout(400)
+        key("cc"); page.wait_for_timeout(300); key("up", "ok"); page.wait_for_timeout(1500); check("no index: other track too, no false message", "Inside line" in text(".subs") and "Picture" not in page.evaluate("document.getElementById('toast').textContent"), text(".subs"))
         # Server gone for one file: a clear message instead of a black screen.
         page.evaluate("document.querySelector('video').src='http://127.0.0.1:9/x.mp4'"); page.wait_for_timeout(700); check("error screen", "Playback problem" in text(".pfail"), text(".pfail")); shot("24-error")
         key("back", "back", "back")

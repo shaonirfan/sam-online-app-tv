@@ -25,8 +25,21 @@ before(async () => {
   const merge = (out, opt) => run('mkvmerge', ['-q', '-o', f(out), '-S', f('ff.mkv'), ...opt]);
   merge('mm.mkv', ['--language', '0:eng', '--track-name', '0:Signs', '--forced-display-flag', '0:yes', f('a.srt'), '--language', '0:en-US', '--track-name', '0:Full', f('a.srt'), '--language', '0:ben', '--compression', '0:zlib', f('b.ass')]);
   merge('nocue.mkv', ['--language', '0:eng', '--cues', '0:none', f('a.srt')]);
+  // Damaged and unusual files. Edits keep every byte position.
+  const raw = readFileSync(f('ff.mkv')), at = (b, hex, from) => b.indexOf(Buffer.from(hex, 'hex'), from);
+  const edit = (n, fn) => { const b = Buffer.from(raw); fn(b); writeFileSync(f(n), b); };
+  // Index listed at the wrong place.
+  edit('badpos.mkv', (b) => { const p = at(b, '53ab841c53bb6b'); b[p + 11] ^= 5; });
+  // The header doesn't mention the index at all (what "Mutiny" showed on the TV).
+  edit('nolist.mkv', (b) => { b[at(b, '53ab841c53bb6b') + 3] = 0x1d; });
+  // Index entries point a little off.
+  edit('badrel.mkv', (b) => { for (let p = b.lastIndexOf(Buffer.from('1c53bb6b', 'hex')); p < b.length - 3; p++) if (b[p] === 0xf0 && (b[p + 1] === 0x82 || b[p + 1] === 0x83)) b[p + 2] ^= 1; });
+  // Written to a pipe: no index, no sizes, no duration.
+  writeFileSync(f('pipe.mkv'), execFileSync('ffmpeg', ['-loglevel', 'error', '-i', f('ff.mkv'), '-map', '0', '-c', 'copy', '-f', 'matroska', '-'], { maxBuffer: 1e9 }));
   server = http.createServer((q, r) => {
-    const d = readFileSync(f(path.basename(q.url))), m = /bytes=(\d+)-(\d+)/.exec(q.headers.range), a = +m[1], z = Math.min(+m[2] + 1, d.length);
+    const d = readFileSync(f(path.basename(q.url)));
+    if (q.method === 'HEAD') { r.writeHead(200, { 'Content-Length': d.length }).end(); return; }
+    const m = /bytes=(\d+)-(\d+)/.exec(q.headers.range), a = +m[1], z = Math.min(+m[2] + 1, d.length);
     if (a >= d.length) { r.writeHead(416).end(); return; }
     stat.bytes += z - a; stat.n++; stat.size = d.length;
     r.writeHead(206, { 'Content-Length': z - a }).end(d.subarray(a, z));
@@ -66,6 +79,18 @@ test('file whose index has no subtitle entries', async () => {
   const m = await open('nocue.mkv'), [text, s] = await show(m, m.tracks[0], 301);
   assert.equal(s.indexed, false);
   assert.equal(text, 'Line 75\nসাবটাইটেল 75');
+});
+
+for (const n of ['badpos.mkv', 'nolist.mkv', 'badrel.mkv', 'pipe.mkv']) test('lines found without a good index: ' + n, async () => {
+  const m = await open(n);
+  assert.equal(m.tracks.length, 2);
+  const s = new MkvSubtitles(m, m.tracks[0]);
+  for (const sec of [1, 45, 401, 441, 205, 593]) { // playing on, jumping ahead and back
+    for (let i = 0; i < 4; i++) { await s.at(sec * 1000); if (s.error) throw s.error; }
+    const k = Math.floor(sec / 4);
+    assert.equal(cueAt(s.cues, sec * 1000).split('\n')[0], sec % 4 < 2.5 ? 'Line ' + k : '', `${n} at ${sec}s`);
+  }
+  assert.equal(s.indexed, false);
 });
 
 test('not an MKV', async () => { writeFileSync(f('x.mkv'), Buffer.alloc(5000, 7)); assert.equal(await open('x.mkv'), null); });

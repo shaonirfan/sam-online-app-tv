@@ -130,7 +130,8 @@ export class PlayerScreen {
     if (gen !== this.gen || this.dead) return;
     this.mkv = f;
     this.inside = gen; // known now, whatever the result
-    if (f) lastError.subs = f.tracks.length + ' subtitle tracks in file' + f.tracks.slice(0, 4).map((t) => ' · ' + t.lang + ' ' + t.codec.replace(/^S_/, '') + ' ' + (f.lines[t.num] || []).length).join('');
+    if (f) lastError.subs = f.tracks.length + ' subtitle tracks in file' + f.tracks.slice(0, 4).map((t) => ' · ' + t.lang + ' ' + t.codec.replace(/^S_/, '') + ' ' + (f.lines[t.num] || []).length).join('') + (f.note ? ' · ' + f.note : '');
+    this.subInfo = lastError.subs;
     this.autoSubtitle();
   }
   closeStream() { if (this.stream) this.stream.close(); this.stream = null; }
@@ -211,7 +212,9 @@ export class PlayerScreen {
     if (this.ready) { this.lastPos = this.position(); this.dur = this.backend.duration() || this.dur; }
     if (this.stream && this.ready) {
       this.stream.at(this.position() - this.offset);
-      if (this.stream.error) lastError.subs = 'MKV lines: ' + this.stream.error.message;
+      const s = this.stream;
+      this.subState = (s.indexed ? 'by index' : 'by reading ahead') + ', ' + s.cues.length + ' lines loaded' + (s.misread ? ', ' + s.misread + ' misread' : '') + (s.error ? ', error: ' + s.error.message : '');
+      lastError.subs = this.subInfo + ' · track ' + s.t.num + ' ' + this.subState;
     }
     if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
     const playing = this.isPlaying();
@@ -303,8 +306,10 @@ export class PlayerScreen {
     if (t) this.pickInside(t);
   }
   pickInside(t, byUser) {
-    if (this.mkv && !(t.text && new MkvSubtitles(this.mkv, t).usable)) { toast("Picture subtitles (" + trackLabel(t) + ") can't be shown on this TV. Try Search online.", 5000); return; }
+    if (this.mkv && !t.text) { toast("Picture subtitles (" + trackLabel(t) + ") can't be shown on this TV. Try Search online.", 5000); return; }
     this.pick({ kind: this.mkv ? 'mkv' : 'emb', index: t.index, track: t }, byUser);
+    const s = this.stream;
+    if (byUser && s) setTimeout(() => { if (s === this.stream && !this.dead && s.error) toast("Couldn't read these subtitles (" + s.error.message + '). Try Search online.', 5000); }, 9000);
   }
   textTracks() { return this.mkv ? this.mkv.tracks : this.ready ? this.backend.tracks().filter((t) => t.type === 'TEXT') : []; }
 

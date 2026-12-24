@@ -8,12 +8,16 @@ import { limiter, request } from './http.js';
 import { clean } from './subtitles.js';
 
 const ID = {
-  EBML: 0x1A45DFA3, SEGMENT: 0x18538067, SEEKHEAD: 0x114D9B74, SEEK: 0x4DBB, SEEKID: 0x53AB, SEEKPOS: 0x53AC, INFO: 0x1549A966, SCALE: 0x2AD7B1,
+  EBML: 0x1A45DFA3, SEGMENT: 0x18538067, SEEKHEAD: 0x114D9B74, SEEK: 0x4DBB, SEEKID: 0x53AB, SEEKPOS: 0x53AC, INFO: 0x1549A966, SCALE: 0x2AD7B1, DURATION: 0x4489,
   TRACKS: 0x1654AE6B, ENTRY: 0xAE, NUM: 0xD7, TYPE: 0x83, CODEC: 0x86, LANG: 0x22B59C, LANG2: 0x22B59D, NAME: 0x536E, DEFAULT: 0x88, FORCED: 0x55AA,
   ENCODINGS: 0x6D80, ENCODING: 0x6240, COMP: 0x5034, ALGO: 0x4254, SETTINGS: 0x4255,
   CUES: 0x1C53BB6B, POINT: 0xBB, CUETIME: 0xB3, POSITIONS: 0xB7, CUETRACK: 0xF7, CLUSTERPOS: 0xF1, RELPOS: 0xF0, CUEDUR: 0xB2,
-  CLUSTER: 0x1F43B675, CLUSTERTIME: 0xE7, SIMPLE: 0xA3, GROUP: 0xA0, BLOCK: 0xA1, BLOCKDUR: 0x9B,
+  CLUSTER: 0x1F43B675, CRC: 0xBF, PREVSIZE: 0xAB, POSITION: 0xA7, VOID: 0xEC, TAGS: 0x1254C367, CHAPTERS: 0x1043A770, ATTACH: 0x1941A469, CLUSTERTIME: 0xE7, SIMPLE: 0xA3, GROUP: 0xA0, BLOCK: 0xA1, BLOCKDUR: 0x9B,
 };
+
+/** What may follow each other when walking through clusters. */
+const KNOWN = {};
+['CLUSTER', 'CLUSTERTIME', 'SIMPLE', 'GROUP', 'CRC', 'PREVSIZE', 'POSITION', 'VOID', 'TAGS', 'CHAPTERS', 'ATTACH', 'CUES', 'SEEKHEAD', 'INFO', 'TRACKS'].forEach((k) => { KNOWN[ID[k]] = true; });
 
 // ---------------------------------------------------------------- EBML
 /** Variable-length number at p: {v, n (bytes), unknown}; null if it runs past the buffer. */
@@ -46,6 +50,21 @@ function each(b, from, to, fn) {
 const uint = (b, a, z) => { let v = 0; for (let i = a; i < z; i++) v = v * 256 + b[i]; return v; };
 const utf8 = (b) => new TextDecoder('utf-8').decode(b);
 const str = (b, a, z) => utf8(b.subarray(a, z)).replace(/\0+$/, '');
+
+/** A genuine cluster start at p (its first children are checked): {time (raw)}, else null. */
+function clusterAt(b, p) {
+  if (b[p] !== 0x1F || b[p + 1] !== 0x43 || b[p + 2] !== 0xB6 || b[p + 3] !== 0x75) return null;
+  const e = header(b, p);
+  if (!e) return null;
+  for (let q = e.data, i = 0; i < 4; i++) {
+    const c = header(b, q);
+    if (!c || !(c.size < 64) || c.data + c.size > b.length) return null;
+    if (c.id === ID.CLUSTERTIME) return { time: uint(b, c.data, c.data + c.size) };
+    if (c.id !== ID.CRC && c.id !== ID.PREVSIZE && c.id !== ID.POSITION && c.id !== ID.VOID) return null;
+    q = c.data + c.size;
+  }
+  return null;
+}
 
 async function range(url, from, to) {
   const r = await request(url, { binary: true, timeout: 20000, headers: { Range: 'bytes=' + from + '-' + (to - 1) } });
@@ -111,10 +130,11 @@ const TEXT = /^S_TEXT\/(UTF8|ASCII|ASS|SSA|WEBVTT)|^S_(ASS|SSA)$/;
 export async function openMkv(url) {
   let b = await range(url, 0, 131072);
   const top = header(b, 0);
+  let first = 0;
   if (!top || top.id !== ID.EBML) return null;
   const seg = header(b, top.data + top.size);
   if (!seg || seg.id !== ID.SEGMENT) return null;
-  const base = seg.data, at = {}, f = { url, base, ms: 1, tracks: [], lines: {}, clusters: [] };
+  const base = seg.data, at = {}, f = { url, base, ms: 1, tracks: [], lines: {}, clusters: [], duration: 0, note: '' };
   /** Whole element at an absolute position, wherever it is in the file. */
   const element = async (pos) => {
     if (pos + 16 <= b.length) { const e = header(b, pos); if (e.data + e.size <= b.length) return { b, e }; }
@@ -124,7 +144,7 @@ export async function openMkv(url) {
   };
   for (let p = base; p < b.length;) {
     const e = header(b, p);
-    if (!e || e.id === ID.CLUSTER) break;
+    if (!e || e.id === ID.CLUSTER) { if (e) first = p; break; }
     at[e.id] = p;
     if (e.id === ID.SEEKHEAD) each(b, e.data, e.data + e.size, (_, x, y) => {
       let id = 0, pos = 0;
@@ -133,14 +153,61 @@ export async function openMkv(url) {
     });
     p = e.data + e.size;
   }
-  if (at[ID.INFO]) { const i = await element(at[ID.INFO]); each(i.b, i.e.data, i.e.data + i.e.size, (id, x, y) => { if (id === ID.SCALE) f.ms = uint(i.b, x, y) / 1e6; }); }
+  if (at[ID.INFO]) { const i = await element(at[ID.INFO]); let d = 0;
+    each(i.b, i.e.data, i.e.data + i.e.size, (id, x, y) => {
+      if (id === ID.SCALE) f.ms = uint(i.b, x, y) / 1e6;
+      if (id === ID.DURATION) { const v = new DataView(i.b.buffer, i.b.byteOffset + x, y - x); d = y - x === 4 ? v.getFloat32(0) : y - x === 8 ? v.getFloat64(0) : 0; }
+    });
+    f.duration = d * f.ms;
+  }
   if (!at[ID.TRACKS]) throw new Error('No track list');
   const t = await element(at[ID.TRACKS]);
   f.tracks = parseTracks(t.b, t.e.data, t.e.data + t.e.size).filter((x) => x.kind === 17).map((x) => Object.assign(x, { type: 'TEXT', index: x.num, text: TEXT.test(x.codec) }));
   if (f.tracks.some((x) => x.text) && at[ID.CUES]) {
-    const c = await element(at[ID.CUES]);
-    Object.assign(f, parseCues(c.b, c.e.data, c.e.data + c.e.size, f.ms));
-  }
+    // A missing or damaged index isn't fatal: the lines are then found without it.
+    try {
+      const c = await element(at[ID.CUES]);
+      if (c.e.id === ID.CUES) Object.assign(f, parseCues(c.b, c.e.data, c.e.data + c.e.size, f.ms)); else f.note = 'index misplaced';
+    } catch (e) { f.note = 'index: ' + e.message; }
+  } else f.note = 'no index';
+
+  /** First cluster at or after a byte position: {pos, time (ms)}. */
+  f.nextCluster = async (from, limit) => {
+    for (let p = from; p < from + limit;) {
+      const w = await range(url, p, p + 1048576);
+      for (let i = w.indexOf(0x1F); i >= 0; i = w.indexOf(0x1F, i + 1)) {
+        const c = clusterAt(w, i);
+        if (c) return { pos: p + i, time: c.time * f.ms };
+      }
+      if (w.length < 1048576) return null;
+      p += w.length - 64; // a header may straddle two reads
+    }
+    return null;
+  };
+
+  /** Where to start reading for a play time: {pos, time, from}, via the index or by homing in on it. */
+  f.locate = async (ms) => {
+    let hint = null;
+    f.clusters.forEach((c) => { if (c.time <= ms && (!hint || c.time > hint.time)) hint = c; });
+    if (hint && ms - hint.time < 60000) {
+      const w = await range(url, base + hint.pos, base + hint.pos + 64), c = clusterAt(w, 0);
+      if (c) return { pos: base + hint.pos, time: c.time * f.ms, from: c.time * f.ms };
+    }
+    if (!f.start) f.start = await f.nextCluster(first || base, 1e8);
+    if (!f.start) throw new Error('No film data found');
+    if (!f.end) {
+      f.end = seg.size < Infinity ? base + seg.size : 0;
+      if (!f.end) f.end = +(await request(url, { method: 'HEAD', timeout: 8000 })).header('Content-Length') || 0;
+    }
+    let lo = f.start, hi = { pos: f.end, time: f.duration };
+    for (let i = 0; i < 14 && ms - lo.time > 10000 && hi.pos - lo.pos > 2e6 && hi.time > lo.time; i++) {
+      // Aim a little early; after a few tries just halve the gap.
+      const share = i < 6 ? Math.max(0.02, (ms - 4000 - lo.time) / (hi.time - lo.time)) : 0.5;
+      const at0 = Math.floor(lo.pos + 1 + (hi.pos - lo.pos) * Math.min(0.98, share)), c = await f.nextCluster(at0, hi.pos - at0);
+      if (!c || c.time > ms) hi = { pos: at0, time: Math.min(hi.time, c ? c.time : hi.time) }; else lo = c;
+    }
+    return { pos: lo.pos, time: lo.time, from: lo.time };
+  };
   return f;
 }
 
@@ -158,8 +225,10 @@ export class MkvSubtitles {
     this.f = file; this.t = track; this.cues = []; this.error = null;
     this.lines = (file.lines[track.num] || []).slice().sort((a, b) => a.time - b.time);
     this.indexed = this.lines.length > 0;
-    this.usable = this.indexed || file.clusters.length > 0;
-    this.seen = {}; this.done = {}; this.busy = false; this.run = limiter(3);
+    // A full-length track with a handful of index entries: the index is incomplete.
+    if (!track.forced && this.lines.length < 20 && file.duration > 900000) this.indexed = false;
+    this.misread = 0; this.got = 0; this.front = null;
+    this.seen = {}; this.busy = false; this.run = limiter(3);
   }
 
   /** Call often with the play time (ms): loads what's needed around it. */
@@ -168,7 +237,7 @@ export class MkvSubtitles {
     this.now = ms;
     if (this.busy || Date.now() < (this.waitUntil || 0)) return;
     this.busy = true;
-    try { await (this.indexed ? this.loadLines(ms) : this.scanClusters(ms)); this.error = null; } catch (e) { this.error = e; this.waitUntil = Date.now() + 3000; }
+    try { await (this.indexed ? this.loadLines(ms) : this.readAhead(ms)); this.error = null; } catch (e) { this.error = e; this.waitUntil = Date.now() + 3000; }
     this.busy = false;
   }
   close() { this.closed = true; }
@@ -185,8 +254,9 @@ export class MkvSubtitles {
     groups.sort((a, b) => Math.abs(a[0].l.time - ms) - Math.abs(b[0].l.time - ms));
     await Promise.all(groups.slice(0, 24).map((g) => this.run(async () => {
       const from = g[0].p, b = await range(this.f.url, from, g[g.length - 1].p + 12 + TAIL);
-      for (const x of g) { await this.readLine(b, x.p - from, x); x.l.ok = true; }
+      for (const x of g) { if (await this.readLine(b, x.p - from, x)) this.got++; else this.misread++; x.l.ok = true; }
     })));
+    if (this.misread > 2 && this.misread > this.got) this.indexed = false; // the index points to the wrong places
   }
 
   /** The index counts from the cluster's content, whose header is 5-12 bytes: find the block that fits. */
@@ -194,17 +264,20 @@ export class MkvSubtitles {
     for (let n = 5; n <= 12; n++) {
       const e = header(b, p + n);
       if (!e || !(e.size < 1e7) || (e.id !== ID.GROUP && e.id !== ID.SIMPLE)) continue;
-      const inner = e.id === ID.GROUP ? header(b, e.data) : e;
-      if (!inner || (e.id === ID.GROUP && inner.id !== ID.BLOCK)) continue;
-      const num = vint(b, inner.data);
-      if (!num || num.v !== this.t.num) continue;
+      const child = e.id === ID.GROUP ? header(b, e.data) : null;
+      if (e.id === ID.GROUP && (!child || [ID.BLOCK, ID.BLOCKDUR, ID.CRC, ID.VOID, 0xFB].indexOf(child.id) < 0)) continue;
+      if (!this.mine(b, p + n)) continue;
       if (e.data + e.size > b.length) { // longer than the usual few hundred bytes
         const big = await range(this.f.url, x.p + n, x.p + n + (e.data - (p + n)) + e.size);
-        this.block(big, header(big, 0), x.l.time, x.l.dur);
-      } else this.block(b, e, x.l.time, x.l.dur);
-      return;
+        return this.blockSafe(big, header(big, 0), x.l.time, x.l.dur);
+      }
+      return this.blockSafe(b, e, x.l.time, x.l.dur);
     }
+    return false;
   }
+
+  /** One damaged line must not stop the others. */
+  blockSafe(...a) { try { this.block(...a); return true; } catch (e) { return false; } }
 
   /** Reads one SimpleBlock / BlockGroup. time: its start in ms, or null to use clusterTime. */
   block(b, e, time, dur, clusterTime) {
@@ -241,39 +314,63 @@ export class MkvSubtitles {
     this.cues.splice(i, 0, { s, e: s + (dur || 4000), t });
   }
 
-  /** Files whose index skips subtitles: read the clusters just ahead of the picture. */
-  async scanClusters(ms) {
-    const c = this.f.clusters;
-    let i = 0;
-    while (i + 1 < c.length && c[i + 1].time <= ms - 5000) i++;
-    for (; i < c.length && c[i].time <= ms + SCAN_AHEAD; i++) {
-      if (this.done[i]) continue;
-      await this.scan(this.f.base + c[i].pos, i + 1 < c.length ? this.f.base + c[i + 1].pos : Infinity);
-      this.done[i] = true;
-      if (this.closed || Math.abs(this.now - ms) > 15000) return; // jumped elsewhere meanwhile
-    }
+  /**
+   * No usable index entries for this track: read the film's data just ahead of the picture and keep
+   * the subtitle blocks. Goes on from where it stopped, or finds the right place after a jump.
+   */
+  async readAhead(ms) {
+    const f = this.front;
+    if (!f || ms < f.from - 1000 || ms > f.time + 20000) this.front = await this.f.locate(Math.max(0, ms - 6000));
+    if (this.front.time > ms + SCAN_AHEAD || this.front.end) return;
+    await this.walk(ms);
   }
-  async scan(from, to) {
-    const CHUNK = 1048576;
-    let b = new Uint8Array(0), start = from, p = from, cluster = 0, read = 0;
+  async walk(ms) {
+    const CHUNK = 1048576, fr = this.front, url = this.f.url;
+    let b = new Uint8Array(0), start = fr.pos, p = fr.pos, cluster = 0;
     const need = async (n) => {
-      if (p + n <= start + b.length) return true;
-      b = await range(this.f.url, p, Math.min(to, p + Math.max(n, CHUNK)));
-      start = p; read += b.length;
+      if (p >= start && p + n <= start + b.length) return true;
+      b = await range(url, p, p + Math.max(n, CHUNK));
+      start = p;
       return b.length >= n;
     };
-    while (p < to && read < 6e7 && !this.closed) {
-      if (!(await need(12)) && !b.length) return;
+    while (!this.closed && Math.abs(this.now - ms) < 15000) {
+      await need(16);
       const e = header(b, p - start);
-      if (!e) return;
+      if (!e) { fr.end = true; return; }
       const head = e.data - (p - start);
-      if (e.id === ID.CLUSTER) { p += head; continue; }
-      if (e.size === Infinity) return;
-      if (e.id === ID.CLUSTERTIME) { await need(head + e.size); const h2 = header(b, p - start); cluster = uint(b, h2.data, h2.data + h2.size); }
-      else if (e.id === ID.GROUP || (e.id === ID.SIMPLE && e.size < 65536)) {
-        if (e.size < 262144 && (await need(head + e.size))) this.block(b, header(b, p - start), null, 0, cluster);
+      if (e.id === ID.CLUSTER) {
+        fr.pos = p; // a safe place to go on from
+        await need(head + 64);
+        const c = clusterAt(b, p - start);
+        if (c) { cluster = c.time; fr.time = cluster * this.f.ms; if (fr.time > ms + SCAN_AHEAD) return; }
+        p += head;
+        continue;
+      }
+      if (e.size === Infinity || !KNOWN[e.id]) { // damaged or unexpected data: find the next cluster
+        const c = await this.f.nextCluster(p + 1, 3e7);
+        if (!c) { fr.end = true; return; }
+        p = c.pos;
+        continue;
+      }
+      if (e.id === ID.CLUSTERTIME) { await need(head + e.size); const t = header(b, p - start); cluster = uint(b, t.data, t.data + t.size); fr.time = cluster * this.f.ms; }
+      else if ((e.id === ID.GROUP || e.id === ID.SIMPLE) && e.size < 262144) {
+        await need(Math.min(head + e.size, head + 24));
+        if (this.mine(b, p - start) && (await need(head + e.size))) this.blockSafe(b, header(b, p - start), null, 0, cluster);
       }
       p += head + e.size;
     }
+  }
+  /** Whether the block at p belongs to this track (without needing all of it). */
+  mine(b, p) {
+    const e = header(b, p);
+    if (!e) return false;
+    if (e.id === ID.SIMPLE) { const n = vint(b, e.data); return !!n && n.v === this.t.num; }
+    for (let q = e.data, k = 0; k < 4; k++) {
+      const c = header(b, q);
+      if (!c) return true; // can't tell yet: read it whole
+      if (c.id === ID.BLOCK) { const n = vint(b, c.data); return !n || n.v === this.t.num; }
+      q = c.data + c.size;
+    }
+    return true;
   }
 }

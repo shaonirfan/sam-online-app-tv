@@ -12,7 +12,7 @@ const NAMES = {
   he: 'Hebrew', heb: 'Hebrew', fa: 'Persian', per: 'Persian', fas: 'Persian', uk: 'Ukrainian', ukr: 'Ukrainian', cs: 'Czech', cze: 'Czech', ces: 'Czech',
   hu: 'Hungarian', hun: 'Hungarian', ro: 'Romanian', rum: 'Romanian', ron: 'Romanian', fil: 'Filipino', tl: 'Filipino', tgl: 'Tagalog',
 };
-export const isSpamName = (n) => SPAM.test(n);
+export const isSpamName = (n) => SPAM.test(n) || /^\W*[\w-]+\.[a-z]{2,7}\W*$/i.test(n); // also any lone "HDHub4u.Ag"
 
 export function language(code) {
   const c = (code || '').trim().toLowerCase();

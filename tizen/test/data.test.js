@@ -169,6 +169,7 @@ test('track names like a desktop player', () => {
   assert.equal(trackLabel({ type: 'TEXT', lang: 'eng', name: 'Full Subtitles', codec: 'SRT' }), 'English · Full Subtitles · SRT');
   assert.equal(trackLabel({ type: 'AUDIO', lang: 'jpn', channels: 6, codec: 'EAC3' }), 'Japanese · 5.1 · Dolby Digital+');
   assert.equal(trackLabel({ type: 'AUDIO', lang: 'notSet', channels: 2, codec: 'AACL' }), 'Stereo · AAC');
+  assert.equal(trackLabel({ type: 'TEXT', lang: 'eng', name: 'HDHub4u.Ag', codec: 'S_TEXT/UTF8' }), 'English · SRT');
   assert.equal(language('und'), null);
   assert.deepEqual(disambiguate(['a', 'a', 'b', 'a']), ['a', 'a (2)', 'b', 'a (3)']);
 });
