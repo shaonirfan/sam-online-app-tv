@@ -31,6 +31,11 @@ const ICONS = {
   error: 'M11 15h2v2h-2zm0-8h2v6h-2zm.99-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
   refresh: 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
   server: 'M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
+  volume: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+  mute: 'M3 9v6h4l5 5V4L7 9H3zm18 .4L19.6 8 17 10.6 14.4 8 13 9.4l2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
+  fullscreen: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
+  window: 'M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z',
+  external: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
   login: 'M11 7L9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5-5-5zm9 12h-8v2h8c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-8v2h8v14z',
 };
 export function icon(name, size) {
@@ -196,6 +201,7 @@ export class Row {
     this.opt = opt; this.key = opt.key; this.items = []; this.cur = 0; this.x = 0;
     this.track = h('div', 'track');
     this.el = h('div', 'row ' + (opt.cls || ''), [opt.title ? h('div', 'rowtitle', opt.title) : null, this.track]);
+    this.el.zone = this; // lets a mouse find its way back (Windows)
   }
   get enabled() { return this.items.length > 0; }
   /** items: [{el, ok, play?, near?, id?, data?}]; keeps the focused id when the list changes. */
@@ -231,6 +237,23 @@ export class Row {
     setX(this.track, this.x);
     this.near();
   }
+  /** Moves the line without moving the focus; false when it can't go further that way. */
+  scrollBy(d) {
+    const pad = this.opt.pad == null ? 96 : this.opt.pad, max = Math.max(0, this.track.scrollWidth + pad - this.el.clientWidth), x = Math.max(0, Math.min(max, this.x + d));
+    if (Math.abs(x - this.x) < 1) return false;
+    this.x = x;
+    setX(this.track, x);
+    this.near();
+    return true;
+  }
+  /** Focus from a pointer: nothing scrolls under it. */
+  point(i) {
+    this.blur();
+    this.cur = i; this.focused = true;
+    this.items[i].el.classList.add('focus');
+    if (this.opt.onFocus) this.opt.onFocus(this.items[i].data);
+  }
+  press() { this.items[this.cur].ok(); }
   /** Loads the posters on screen plus a few ahead. */
   near() {
     const w = this.el.clientWidth || 1776;
@@ -259,6 +282,7 @@ export class Grid {
   constructor(opt) {
     this.opt = opt; this.key = opt.key; this.items = []; this.cur = 0; this.cells = {};
     this.el = h('div', 'vgrid ' + (opt.cls || ''));
+    this.el.zone = this;
     this.top = 0; this.view = 1080;
   }
   get enabled() { return this.items.length > 0; }
@@ -281,6 +305,7 @@ export class Grid {
     c.el.style.left = (o.left == null ? 96 : o.left) + (i % o.cols) * (o.w + o.gapX) + 'px';
     c.el.style.top = Math.floor(i / o.cols) * (o.h + o.gapY) + 'px';
     c.el.style.width = o.w + 'px';
+    c.el.at = i;
     this.el.appendChild(c.el);
     return (this.cells[i] = c);
   }
@@ -299,6 +324,8 @@ export class Grid {
     if (this.opt.onFocus) this.opt.onFocus(this.items[this.cur]);
   }
   blur() { this.focused = false; const c = this.cells[this.cur]; if (c) c.el.classList.remove('focus'); }
+  point(i) { this.blur(); this.cur = i; this.focus(); }
+  press() { this.opt.ok(this.items[this.cur], this.cur); }
   go(n) { this.blur(); this.cur = n; this.focus(); return true; }
   handle(k) {
     const c = this.opt.cols, n = this.items.length, i = this.cur;
@@ -321,13 +348,32 @@ export class Stack {
   constructor(cls, lead) {
     this.content = h('div', 'content');
     this.el = h('div', 'stack ' + (cls || ''), this.content);
+    this.el.stack = this;
     this.zones = []; this.zi = 0; this.y = 0; this.lead = lead || 0.12; this.active = false;
   }
   add(zone) { this.zones.push(zone); this.content.appendChild(zone.el); return zone; }
   get zone() { return this.zones[this.zi]; }
   get canFocus() { return this.zones.some((z) => z.enabled); }
   first() { for (let i = 0; i < this.zones.length; i++) if (this.zones[i].enabled) return i; return 0; }
+  /** Scrolls without moving the focus (mouse wheel); the next key brings the focus back into view. */
+  scrollBy(d) {
+    const vh = this.el.clientHeight || 1080;
+    this.free = true;
+    this.y = Math.max(0, Math.min(this.y + d, Math.max(0, this.content.offsetHeight - vh)));
+    this.content.style.transform = 'translate3d(0,' + -Math.round(this.y) + 'px,0)';
+    this.reveal();
+  }
+  /** Focus from a pointer, without scrolling. row: the line itself, which may sit inside a bigger zone. */
+  point(row, i) {
+    const n = this.zones.map((z) => z === row || z.el.contains(row.el)).indexOf(true), z = this.zones[n];
+    if (!z) return;
+    if (this.zone && this.zone !== z) this.zone.blur();
+    this.zi = n; this.active = true; this.free = true;
+    if (z !== row) { z.focused = true; if (z.onFocus) z.onFocus(); }
+    row.point(i);
+  }
   focus(i) {
+    this.free = false;
     if (this.zone) this.zone.blur();
     if (i != null) this.zi = i;
     if (!this.zone || !this.zone.enabled) this.zi = this.first();
@@ -344,7 +390,7 @@ export class Stack {
   }
   reveal() {
     const vh = this.el.clientHeight || 1080, z = this.zone;
-    if (this.active && z && z.enabled) {
+    if (this.active && !this.free && z && z.enabled) {
       const r = z.rect(), off = r.y - this.y, lead = vh * this.lead;
       if (this.zi === this.first() && !(z instanceof Grid && z.cur >= z.opt.cols)) this.y = 0;
       else if (off < 0 || off + r.h > vh * 0.88) this.y = r.h >= vh - lead ? r.y : r.y - lead;
@@ -358,6 +404,7 @@ export class Stack {
   }
   handle(k) {
     const z = this.zone;
+    this.free = false;
     if (z && z.enabled && z.handle(k)) { if (z === this.zone && this.active) this.reveal(); return true; }
     if (k !== 'up' && k !== 'down') return false;
     const d = k === 'up' ? -1 : 1;

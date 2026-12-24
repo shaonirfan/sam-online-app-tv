@@ -1,0 +1,59 @@
+{
+  "name": "sam-online-tv",
+  "productName": "SAM Online TV",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SAM Online TV for Windows",
+  "author": "shaonirfan",
+  "main": "main/main.cjs",
+  "scripts": {
+    "ui": "node tools/build-ui.mjs",
+    "mpv": "node tools/get-mpv.mjs",
+    "start": "npm run ui && electron .",
+    "test": "node --test test/main.test.cjs",
+    "dist": "npm run ui && electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0"
+  },
+  "build": {
+    "appId": "com.shaonirfan.samonline.windows",
+    "files": [
+      "main/**",
+      "ui/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "mpv",
+        "to": "mpv"
+      }
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build-res"
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "icon": "build-res/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "SAM-Online-TV-Windows-Setup-v${version}.exe",
+      "shortcutName": "SAM Online TV"
+    },
+    "portable": {
+      "artifactName": "SAM-Online-TV-Windows-Portable-v${version}.exe"
+    }
+  }
+}
