@@ -28,6 +28,13 @@ video = FLIX.parent / "v.mp4"
 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "gradients=s=640x360:r=2:d=1200:speed=0.02", "-f", "lavfi", "-i", "sine=f=220:d=1200",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "4", "-c:a", "aac", "-b:a", "24k", "-movflags", "+faststart", video], check=True)
 data = video.read_bytes()
+# CircleFTP side: a film and a series that DHAKA-FLIX has too. The film is an MKV without an index, which players can't jump in.
+noindex = FLIX.parent / "noindex.mkv"
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=600", "-f", "lavfi", "-i", "sine=f=330:d=600", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "96", "-c:a", "aac", FLIX.parent / "x.mkv"], check=True)
+subprocess.run(["mkvmerge", "-q", "-o", noindex, "--no-cues", FLIX.parent / "x.mkv"], check=True)
+CF = FLIX / "CIRCLE/English Movies/2024/Dune Part Two (2024) 2160p WEB-DL x264"; CF.mkdir(parents=True); (CF / "Dune Part Two (2024) 2160p WEB-DL x264.mkv").write_bytes(b"x")
+CS = FLIX / "CIRCLE/TV/Breaking Bad (TV Series 2008-2013) [Dual Audio] [Hin+Eng]/Season 1 1080p"; CS.mkdir(parents=True)
+for e in range(1, 5): (CS / f"Breaking.Bad.S01E0{e}.1080p.mkv").write_bytes(b"x")
 for f in FLIX.rglob("*"):
     if f.suffix in (".jpg", ".png"):
         r = random.Random(f.parent.name); c = [r.randint(20, 200) for _ in range(3)]
@@ -36,7 +43,9 @@ for f in FLIX.rglob("*"):
             x, y0, s = r.randint(0, 600), r.randint(0, 900), r.randint(80, 320)
             g.ellipse([x - s, y0 - s, x + s, y0 + s], fill=tuple(min(255, v + r.randint(-50, 90)) for v in c))
         im.save(f, "JPEG")
-    elif f.suffix in (".mkv", ".mp4"): f.write_bytes(data)
+    elif f.is_dir(): pass
+    elif "2160p" in f.name: f.write_bytes(noindex.read_bytes())
+    elif f.suffix in (".mkv", ".mp4") and f.name not in (noindex.name, "x.mkv"): f.write_bytes(data)
     elif f.suffix == ".srt": f.write_text("".join(f"{i+1}\n00:{i*4//60:02d}:{i*4%60:02d},000 --> 00:{i*4//60:02d}:{i*4%60+3:02d},900\nSubtitle line {i+1}\nsecond row\n\n" for i in range(290)))
 
 # One film with two text tracks inside the MKV and no subtitle files beside it.
@@ -67,7 +76,9 @@ base = f"http://127.0.0.1:{PORT}"
 PREVIEW = {"categories": [
     {"id": "english", "name": "English Movies", "url": base + "/DHAKA-FLIX-7/English%20Movies/"},
     {"id": "series", "name": "TV & Web Series", "url": base + "/DHAKA-FLIX-12/TV-WEB-Series/", "isSeries": True},
-    {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True}],
+    {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True},
+    {"id": "c-english", "name": "English Movies · Circle", "url": base + "/CIRCLE/English%20Movies/", "roots": [base + "/CIRCLE/English%20Movies/"], "circle": True, "years": True},
+    {"id": "c-series", "name": "TV Series · Circle", "url": base + "/CIRCLE/TV/", "roots": [base + "/CIRCLE/TV/"], "circle": True, "isSeries": True}],
     "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OS}/api/v1"}}
 if os.environ.get("SERVE_ONLY"):  # keep the fake servers up for another browser
     print(json.dumps(PREVIEW), flush=True); mock.wait()
@@ -109,10 +120,11 @@ try:
         key("right", "ok"); check("my list toggles", "Added" in page.evaluate("document.getElementById('toast').textContent"))
         key("back"); check("back keeps grid focus", focus() == kept, f"{focus()} / {kept}")
         key("back", "back"); check("back to categories", "English" in focus(), focus())
-        key("right", "ok"); page.wait_for_timeout(800); key("ok"); page.wait_for_timeout(600)
+        key("right", "ok"); page.wait_for_timeout(1000)
         while "Breaking" not in focus(): key("right")
         key("ok"); page.wait_for_timeout(900); check("series page", "2 Seasons" in text(".meta"), text(".meta")); shot("09-series")
-        key("down", "right", "ok"); page.wait_for_timeout(500); check("season 2 chosen", "Season 2" in text(".chip.selected"), text(".chip.selected"))
+        check("both servers offered", "DHAKA-FLIX" in text(".copies .chip") and "CircleFTP · 1080p" not in text(".copies .chip.selected"), text(".copies .chip"))
+        key("down", "down", "right", "ok"); page.wait_for_timeout(500); check("season 2 chosen", "Season 2" in text(".chip.selected"), text(".chip.selected"))
         key("left", "ok"); page.wait_for_timeout(500); key("down", "down"); check("episode list", "S01 · E02" in focus(), focus()); shot("10-episodes")
         key("ok"); wait("document.documentElement.classList.contains('playing')&&document.querySelector('video').currentTime>0.5"); shot("11-player")
         check("player title", "Breaking Bad" in text(".pseries"), text(".pseries"))
@@ -173,11 +185,32 @@ try:
         key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.evaluate("document.querySelector('video').currentTime=402"); page.wait_for_timeout(2500)
         check("no index: subtitles still come", text(".subs").startswith(("Inside line 101", "Inside line 102")), text(".subs")); page.wait_for_timeout(400)
         key("cc"); page.wait_for_timeout(300); key("up", "ok"); page.wait_for_timeout(1500); check("no index: other track too, no false message", "Inside line" in text(".subs") and "Picture" not in page.evaluate("document.getElementById('toast').textContent"), text(".subs"))
+        # Same film on the other server, an MKV without an index: switch while playing, then jump around.
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); key("left", "up", "up", "ok")
+        for ch in "dune": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(600)
+        check("common film once in search", page.evaluate("document.querySelectorAll('.results .card').length") == 1 and "2 servers" in text(".results .caption"), text(".results .caption")); shot("28-one-result")
+        key("right", "right", "right", "right", "right", "right", "ok"); page.wait_for_timeout(900); shot("29-copies"); check("title page lists servers", text(".copies .chip") == "DHAKA-FLIX · 1080p|CircleFTP · 2160p WEB-DL", text(".copies .chip"))
+        key("ok"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.evaluate("document.querySelector('video').currentTime=100"); page.wait_for_timeout(800)
+        key("right", "right"); page.wait_for_timeout(200); check("server button in the player", "Server" in focus(), focus()); key("ok"); page.wait_for_timeout(400); shot("30-server-menu"); key("down", "ok")
+        wait("document.querySelector('.own-video')&&document.querySelector('.own-video').currentTime>101", 15000); t = page.evaluate("document.querySelector('.own-video').currentTime"); check("goes on at the same place from the other server", 100 < t < 110, t); page.wait_for_timeout(600); shot("31-switched")
+        frame = lambda: page.evaluate("(()=>{const v=document.querySelector('.own-video');return [v.currentTime,v.paused,v.readyState,v.videoWidth,v.webkitDecodedFrameCount,v.webkitAudioDecodedByteCount,v.duration]})()")
+        def jump(n, k):
+            key("up") if "main" else None
+            for _ in range(n): key(k, wait=60)
+        a = frame(); key("up"); 
+        for _ in range(9): key("right", wait=60)
+        page.wait_for_timeout(5000); b2 = frame(); check("forward in a file without an index", b2[0] > a[0] + 80 and not b2[1] and b2[4] > a[4] and b2[5] > a[5], (a, b2)); shot("32-forward")
+        for _ in range(14): key("right", wait=50)
+        page.wait_for_timeout(5000); c3 = frame(); check("forward again", c3[0] > b2[0] + 130 and not c3[1], (b2, c3))
+        for _ in range(20): key("left", wait=50)
+        page.wait_for_timeout(5000); d3 = frame(); check("and back", d3[0] < c3[0] - 150 and not d3[1], (c3, d3)); page.wait_for_timeout(3000); e3 = frame(); check("keeps playing smoothly", 2.4 < e3[0] - d3[0] < 3.8 and abs(e3[6] - 600) < 1, (d3, e3))
         # Server gone for one file: a clear message instead of a black screen.
         page.evaluate("document.querySelector('video').src='http://127.0.0.1:9/x.mp4'"); page.wait_for_timeout(700); check("error screen", "Playback problem" in text(".pfail"), text(".pfail")); shot("24-error")
         key("back", "back", "back")
         # All servers unreachable on a fresh TV: one retry screen, however often it's pressed.
-        page.add_init_script("SAM_PREVIEW.categories.forEach(c=>c.url=c.url.replace(/:\\d+/,':9'));indexedDB.deleteDatabase('samonline');localStorage.clear()")
+        page.add_init_script("SAM_PREVIEW.categories.forEach(c=>{c.url=c.url.replace(/:\\d+/,':9');if(c.roots)c.roots=[c.url]});indexedDB.deleteDatabase('samonline');localStorage.clear()")
         page.reload(); wait("document.querySelector('.center.error')", 15000); key("ok", "ok", wait=1500)
         check("one retry screen", page.evaluate("document.querySelectorAll('.center.error').length") == 1 and focus() == "Try again", focus()); shot("25-offline")
         # Samsung path: AVPlay draws on a plane *behind* the page, so every pixel over the video must be see-through.

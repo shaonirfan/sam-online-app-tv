@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { setCategories, categories } from '../src/servers.js';
+import { setSources as setCategories, categories } from '../src/servers.js';
 import { circleCategories } from '../src/circle.js';
 import * as scraper from '../src/scraper.js';
 import * as catalog from '../src/catalog.js';

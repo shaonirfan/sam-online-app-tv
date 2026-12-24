@@ -198,7 +198,7 @@ export class SearchScreen {
     this.stack.content.appendChild(this.none);
     this.grid = this.stack.add(new Grid({
       key: 'g', cols: 4, w: 210, h: 400, gapX: 28, gapY: 24, left: 32, tail: 60,
-      render: (it) => posterCard(it, { caption: (year(it.title) ? year(it.title) + ' · ' : '') + it.subtitle }),
+      render: (it) => posterCard(it, { caption: (year(it.title) ? year(it.title) + ' · ' : '') + (it.both ? '2 servers' : it.subtitle) }),
       ok: (it) => nav.open(it), play: (it) => nav.quickPlay(it),
     }));
     this.el = h('div', 'screen search', [left, this.hint, this.stack.el]);
@@ -302,7 +302,7 @@ export class CategoriesScreen {
       key: 'c', cols: 3, w: 496, h: 300, gapX: 48, gapY: 52, tail: 60,
       render: (c) => {
         const boxes = (rows[c.id] || []).filter((i) => i.poster).slice(0, 3).map((i) => { const b = posterBox('', ''); b.set(i.poster); return b.el; });
-        return { el: h('div', 'tile', [h('div', 'strip3', boxes), h('div', 'tshade'), h('div', 'ttext', [h('div', 'tname', c.name.replace(' · Circle', '')), h('div', 'tkind', (c.isSeries ? 'Series' : 'Movies') + (c.circle ? ' · CircleFTP' : ''))])]) };
+        return { el: h('div', 'tile', [h('div', 'strip3', boxes), h('div', 'tshade'), h('div', 'ttext', [h('div', 'tname', c.name), h('div', 'tkind', c.isSeries ? 'Series' : 'Movies')])]) };
       },
       ok: (c) => nav.open({ title: c.name, url: c.url }),
     }));
@@ -364,15 +364,22 @@ export class FolderScreen {
     [bg.el, loading('Opening ' + displayTitle(this.item.title) + '…')].forEach((e) => this.el.appendChild(e));
   }
   async load() {
+    // Started on another copy last time: open that one.
+    if (!this.chosen) {
+      this.chosen = true;
+      const all = catalog.versionsOf(this.url, this.item.title), last = all.length > 1 && store.lastWatchedUnder(all.map((v) => v.url));
+      const v = last && all.filter((x) => last.url.indexOf(x.url) === 0)[0];
+      if (v && v.url !== this.url) { this.item = { title: v.title, url: v.url, poster: this.item.poster }; this.url = v.url; }
+    }
     const it = this.item;
     const saved = await catalog.loadFolder(it.url, it.title, it.poster, true).catch(() => null);
-    if (this.dead) return;
+    if (this.dead || it !== this.item) return;
     if (saved) this.apply(saved);
     try {
       const fresh = await catalog.loadFolder(it.url, it.title, it.poster);
-      if (!this.dead && JSON.stringify(fresh) !== JSON.stringify(saved)) this.apply(fresh);
+      if (!this.dead && it === this.item && JSON.stringify(fresh) !== JSON.stringify(saved)) this.apply(fresh);
     } catch (e) {
-      if (saved || this.dead) return;
+      if (saved || this.dead || it !== this.item) return;
       this.el.textContent = '';
       this.kind = null;
       const err = errorState(e.message || "Couldn't open this folder", () => { this.err = null; this.wait(); this.load(); });
@@ -417,6 +424,7 @@ export class FolderScreen {
     const buttons = this.buttons;
     this.head = { el: head, key: 'h', get enabled() { return buttons.enabled; }, focus: () => { this.head.focused = true; buttons.focus(); }, blur: () => { this.head.focused = false; buttons.blur(); }, handle: (k) => buttons.handle(k), rect: () => ({ y: 0, h: head.offsetHeight }) };
     this.stack.add(this.head);
+    this.copies = this.stack.add(new Row({ key: 'v', cls: 'chips copies' }));
     this.seasons = this.stack.add(new Row({ key: 's', cls: 'chips' }));
     this.epTitle = h('div', 'rowtitle eptitle');
     this.stack.content.appendChild(this.epTitle);
@@ -442,14 +450,15 @@ export class FolderScreen {
     if (c.item.poster) { this.poster.set(c.item.poster); this.bg.set(c.item.poster); }
     if (!c.seasons.length) this.setEpisodes(c.files);
     else if (!sameSeasons || this.season < 0) {
-      const last = store.lastWatchedUnder(this.url);
-      const at = last ? c.seasons.map((s) => last.url.indexOf(folderUrl(s.url)) === 0).indexOf(true) : 0;
+      const last = store.lastWatchedUnder(this.urls());
+      const same = this.wantSeason == null ? -1 : c.seasons.map((s) => { const m = /(\d{1,2})/.exec(displayTitle(s.name)); return !!m && +m[1] === this.wantSeason; }).indexOf(true);
+      const at = same >= 0 ? same : last ? c.seasons.map((s) => last.url.indexOf(folderUrl(s.url)) === 0).indexOf(true) : 0;
       this.pickSeason(Math.max(0, at));
     }
     this.paintHead();
   }
   paintHead() {
-    const c = this.content, last = store.lastWatchedUnder(this.url), resume = store.inProgress(last), f = c.files[0];
+    const c = this.content, last = store.lastWatchedUnder(this.urls()), resume = store.inProgress(last), f = c.files[0];
     const y = year(c.item.title), meta = y ? [y] : [];
     if (c.isSeries) meta.push(c.seasons.length ? c.seasons.length + (c.seasons.length === 1 ? ' Season' : ' Seasons') : c.files.length + ' Episodes');
     else {
@@ -464,16 +473,43 @@ export class FolderScreen {
       this.info.appendChild(h('div', 'leftover', (c.isSeries ? last.title + ' · ' : '') + formatDuration(last.dur - last.pos) + ' left'));
       this.info.appendChild(progressStrip(store.fraction(last)));
     }
-    const saved = store.isSaved(this.url);
+    const mine = this.urls().filter(store.isSaved), saved = mine.length > 0;
+    this.paintCopies();
     const a = button(resume ? 'Resume' : 'Play', resume ? 'replay' : 'play', () => this.play(), true), b = button('My List', saved ? 'check' : 'add', () => {
-      const on = store.toggleSaved({ url: this.url, title: c.item.title, poster: c.item.poster, subtitle: c.item.subtitle });
+      if (mine.length > 1) mine.slice(1).forEach((u) => store.toggleSaved({ url: u }));
+      const on = store.toggleSaved({ url: mine[0] || this.url, title: c.item.title, poster: c.item.poster, subtitle: c.item.subtitle });
       toast(on ? 'Added to My List' : 'Removed from My List');
       this.paintHead();
     });
     a.id = 'play'; b.id = 'list';
     this.buttons.set([a, b]);
   }
+  /** Addresses of all copies of this title (both servers, all qualities). */
+  urls() { return catalog.versionsOf(this.url, this.item.title).map((v) => v.url); }
+  paintCopies() {
+    const v = catalog.versionsOf(this.url, this.item.title);
+    this.copies.el.style.display = v.length > 1 ? '' : 'none';
+    this.copies.set(v.length > 1 ? v.map((x) => Object.assign(chip(x.label, () => this.pickCopy(x), x.url === this.url), { id: x.url })) : [], this.copies.focused ? null : Math.max(0, v.map((x) => x.url).indexOf(this.url)));
+  }
+  /** Shows another server's copy in place, on the same season. */
+  async pickCopy(v) {
+    if (v.url === this.url) return;
+    const s = this.content.seasons[this.season], n = s && /(\d{1,2})/.exec(displayTitle(s.name));
+    this.wantSeason = n ? +n[1] : null;
+    this.item = { title: v.title, url: v.url, poster: this.content.item.poster };
+    this.url = folderUrl(v.url);
+    this.season = -1; this.content = null; this.chosen = true;
+    this.epTitle.textContent = 'Opening ' + v.label + '…';
+    this.eps.set([]);
+    this.load();
+  }
   async play() {
+    const last = store.lastWatchedUnder(this.urls());
+    if (last && last.url.indexOf(this.url) !== 0) {
+      // Watched on the other server: same place, but from the copy chosen here.
+      const r = await catalog.sameOn({ url: this.url, title: this.item.title, server: '' }, last, 0).catch(() => null);
+      if (r) { this.nav.play({ queue: r.queue, index: r.index, start: store.inProgress(last) ? last.pos : 0 }); return; }
+    }
     try { this.nav.play(await catalog.resolvePlay(this.content.item)); } catch (e) { toast(e.message || 'Nothing to play'); }
   }
   pickSeason(i) {
@@ -497,7 +533,7 @@ export class FolderScreen {
     this.episodes = list;
     const show = this.content.isSeries || list.length > 1;
     if (!waiting) this.epTitle.textContent = !show ? '' : !list.length ? 'No episodes found' : this.content.isSeries ? 'Episodes' : 'Files';
-    this.last = store.lastWatchedUnder(this.url);
+    this.last = store.lastWatchedUnder(this.urls());
     this.eps.set(show ? list : [], null);
     if (this.active) this.stack.sync(); else this.stack.reveal();
   }
@@ -511,7 +547,7 @@ export class FolderScreen {
   show(first) {
     if (first || this.kind !== 'title') return;
     // Back from the player: progress and the resume button changed.
-    this.last = store.lastWatchedUnder(this.url);
+    this.last = store.lastWatchedUnder(this.urls());
     this.paintHead();
     this.eps.refresh();
     this.stack.reveal();
@@ -552,7 +588,7 @@ export class SettingsScreen {
       { title: 'Rebuild search index', sub: ix.building ? 'Indexing… ' + ix.count + ' titles' : ix.count + ' titles · last built ' + built, go: () => { search.rebuild(); toast('Rebuilding the search index in the background'); } },
       { title: 'Refresh library & posters', sub: 'Clears saved listings and posters (' + store.posterCount() + ' posters saved)', go: () => { scraper.clearListings(); store.clearPosters(); clearPosterMemory(); toast('Caches cleared'); } },
       { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · install the new one from your computer or phone, the same way as before' : 'Version ' + version + ' · ' + (!u ? 'press OK to check for a new version' : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => this.check() },
-      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : ''), [{ label: 'Close', icon: 'close' }]) },
+      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : '') + (lastError.seek ? '\nForwarding: ' + lastError.seek : ''), [{ label: 'Close', icon: 'close' }]) },
     ]);
   }
   async check() {

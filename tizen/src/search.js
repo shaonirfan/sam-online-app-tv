@@ -1,13 +1,14 @@
 /** Library-wide title index and ranked search (port of SearchRepository.kt). */
-import { categories } from './servers.js';
-import { decode, displayTitle, normalize, parentUrl, sortBy, year } from './names.js';
+import { sourceFor, shownName, sources as origins } from './servers.js';
+import { setIndexLookup } from './versions.js';
+import { decode, displayTitle, normalize, parentUrl, sortBy, titleKey, year } from './names.js';
 import { listOrEmpty } from './scraper.js';
 import { limiter, sleep } from './http.js';
 import { getPoster, idbGet, idbSet } from './store.js';
 
 const GROUP = /(★|\s[—–-]\s|^\(?\d{4}\)?(\s|$|-)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^[a-z0-9#]$|^(tv\s+)?(movies|series|collection|dubbed|1080p|720p|4k|hindi|english|bangla|korean|anime|cartoon)\b)/i;
 const DAY = 864e5;
-const sources = () => categories.map((c) => c.id).join();
+const sources = () => origins.map((c) => c.id).join();
 
 let entries = [], loading = null, building = null;
 export const state = { ready: false, building: false, count: 0, builtAt: 0 };
@@ -61,7 +62,7 @@ export function rebuild() {
       if (!had) notify({ count: fresh.length });
       await Promise.all(children.map((c) => crawl(cat, c, depth + 1)));
     };
-    await Promise.all(categories.map((c) => crawl(c, c.url, 0)));
+    await Promise.all(origins.map((c) => crawl(c, c.url, 0)));
     const seen = {}, result = fresh.filter((e) => (seen[e.url] ? false : (seen[e.url] = true)));
     // A crawl made while the servers are unreachable must not replace a good index.
     if (result.length && (!had || result.length > entries.length * 0.5)) {
@@ -100,13 +101,27 @@ export function search(query, limit) {
   const seen = {}, out = [];
   const sorted = sortBy(hits, (a, b) => a.r - b.r || a.e.t.length - b.e.t.length || b.y - a.y);
   for (let i = 0; i < sorted.length && out.length < (limit || 150); i++) {
-    const e = sorted[i].e, k = e.t + '|' + e.cat;
-    if (seen[k]) continue;
-    seen[k] = true;
-    out.push({ title: e.title, url: e.url, subtitle: e.cat, isVideo: e.isVideo, isSeries: e.isSeries, poster: getPoster(e.isVideo ? parentUrl(e.url) : e.url) });
+    // One result per title and year, however many servers and qualities have it.
+    const e = sorted[i].e, key = titleKey(e.title), k = key ? (e.isSeries ? 's|' : 'm|') + key : e.t + '|' + e.cat, first = seen[k];
+    if (first) {
+      if (!first.isVideo && !e.isVideo) {
+        const a = sourceFor(first.url), b = sourceFor(e.url);
+        if (a && b && !!a.circle !== !!b.circle) first.both = true;
+        // DHAKA-FLIX's copy is the one opened first.
+        if (a && b && a.circle && !b.circle) Object.assign(first, { title: e.title, url: e.url, subtitle: shownName(e.url), poster: first.poster || getPoster(e.url) });
+      }
+      continue;
+    }
+    out.push(seen[k] = { title: e.title, url: e.url, subtitle: shownName(e.url) || e.cat, isVideo: e.isVideo, isSeries: e.isSeries, poster: getPoster(e.isVideo ? parentUrl(e.url) : e.url) });
   }
   return out;
 }
+
+/** Every indexed copy of a title: key is "title|year". */
+setIndexLookup((key, isSeries) => {
+  const t = key.slice(0, key.lastIndexOf('|'));
+  return entries.filter((e) => !e.isVideo && !!e.isSeries === isSeries && e.t.indexOf(t) === 0 && titleKey(e.title) === key);
+});
 
 export function suggestions(query, results) {
   const q = normalize(query), seen = {}, out = [];

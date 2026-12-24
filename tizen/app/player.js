@@ -6,7 +6,9 @@ import { AvplayBackend, Html5Backend, hasAvplay } from '../src/backends.js';
 import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../src/subtitles.js';
 import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
-import { siblingsPlan } from '../src/catalog.js';
+import { sameOn, siblingsPlan, versionsOf } from '../src/catalog.js';
+import { MseBackend, playable } from '../src/mse.js';
+import { decode, lastSegment } from '../src/names.js';
 import { normalize } from '../src/names.js';
 import * as store from '../src/store.js';
 import { decodePgs } from '../src/pgs.js';
@@ -15,11 +17,12 @@ import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, 
 
 /* global webapis */
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
-export const lastError = { text: '', subs: '' }; // shown under Settings > About this TV
+export const lastError = { text: '', subs: '', seek: '' }; // shown under Settings > About this TV
 
 export function explainError(code) {
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
   if (/NO_SUCH_FILE|INVALID_URI|NOT_FOUND/i.test(code)) return 'This file is no longer available on the server.';
+  if (/SEEK/i.test(code)) return "This TV can't jump to that point in this file.";
   if (/NOT_SUPPORTED|UNSUPPORTED|CODEC|FORMAT/i.test(code)) return "This TV can't play this video's format.";
   return 'Playback error (' + code + ')';
 }
@@ -54,14 +57,14 @@ export class PlayerScreen {
   show() {
     document.documentElement.classList.add('playing');
     if (this.backend) return;
-    const cb = {
+    this.cb = {
       ready: () => this.onReady(),
       buffering: (b) => this.setBuffering(b),
       ended: () => this.onEnded(),
       error: (e) => this.onError(e),
       subtitle: (text, ms) => this.onEmbedded(text, ms),
     };
-    this.backend = hasAvplay() ? new AvplayBackend(cb) : new Html5Backend(cb);
+    this.useOwn(null);
     this.ticker = setInterval(() => this.tick(), 250);
     this.vis = () => {
       if (document.hidden) { this.save(); this.backend.suspend(); } else { this.backend.restore(); this.showControls(); }
@@ -81,6 +84,24 @@ export class PlayerScreen {
     this.backend.close();
     document.documentElement.classList.remove('playing');
     quiet(() => webapis.appcommon.setScreenSaver(webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_ON));
+  }
+
+  /** The TV's player, or (with a file) the app's own reader for MKVs the TV can't jump in. */
+  useOwn(file, audio) {
+    if (!file && this.backend && !(this.backend instanceof MseBackend)) return;
+    if (this.backend) this.backend.close();
+    this.backend = file ? new MseBackend(this.cb, file, audio) : hasAvplay() ? new AvplayBackend(this.cb) : new Html5Backend(this.cb);
+  }
+  /** Goes on at a new place with the app's own reader. False when this TV can't play the format that way. */
+  ownReaderAt(ms) {
+    if (!this.mkv || this.backend instanceof MseBackend || !playable(this.mkv)) return false;
+    const b = this.backend, list = b.tracks().filter((t) => t.type === 'AUDIO'), cur = b.currentAudio();
+    if (this.sub.kind === 'emb') this.pick({ kind: 'off' });
+    this.useOwn(this.mkv, Math.max(0, list.map((t) => t.index).indexOf(cur)));
+    this.setBuffering(true);
+    this.backend.open(this.item.url, ms);
+    lastError.seek = 'own reader';
+    return true;
   }
 
   /** A single file started from search: find its siblings for "Next Episode". */
@@ -110,6 +131,17 @@ export class PlayerScreen {
       this.noteTimer = setTimeout(() => this.note.classList.remove('show'), 4000);
     }
     const url = this.item.url;
+    this.watch = null;
+    this.useOwn(null);
+    this.copies = this.findCopies();
+    // Before starting in the middle, make sure the TV can jump in this file at all.
+    this.header = /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url) ? Promise.resolve(null) : openMkv(url);
+    this.header.catch(() => {});
+    if (start > 0) {
+      const f = await Promise.race([this.header.catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]);
+      if (gen !== this.gen || this.dead) return;
+      if (f && !f.indexed && playable(f)) this.useOwn(f, 0);
+    }
     this.backend.open(url, start || 0);
     // Subtitles load alongside the video: a slow folder never delays the start.
     this.inside = undefined;
@@ -126,9 +158,7 @@ export class PlayerScreen {
   async readInside(url, gen) {
     let f = null;
     lastError.subs = '';
-    if (!/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url)) {
-      try { f = await openMkv(url); } catch (e) { lastError.subs = 'MKV: ' + e.message; }
-    }
+    try { f = await this.header; } catch (e) { lastError.subs = 'MKV: ' + e.message; }
     if (gen !== this.gen || this.dead) return;
     this.mkv = f;
     this.inside = gen; // known now, whatever the result
@@ -186,7 +216,7 @@ export class PlayerScreen {
     this.cues = null; this.drawSub(''); this.closeStream(); this.drawPicture(null);
     this.failRow = new Row({ key: 'f', cls: 'buttons', pad: 0 });
     const at = this.lastPos || 0;
-    this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), button('Back', 'prev', () => this.exit())]);
+    this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), this.copies && this.copies.length > 1 ? button('Other server', 'server', () => this.serverMenu()) : null, button('Back', 'prev', () => this.exit())].filter(Boolean));
     this.fail.textContent = '';
     [h('h2', '', 'Playback problem'), h('p', '', explainError(code)), this.failRow.el].forEach((e) => this.fail.appendChild(e));
     this.fail.className = 'pfail show';
@@ -220,12 +250,28 @@ export class PlayerScreen {
     }
     this.drawPicture(this.stream && this.stream.t.picture ? this.stream.pictureAt(this.backend.time() - this.offset) : null);
     if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
+    this.checkSeek();
     const playing = this.isPlaying();
     if (playing !== this.wasPlaying) { this.wasPlaying = playing; if (!playing) this.save(); this.paint(); }
     this.n = (this.n || 0) + 1;
     if (playing && this.n % 20 === 0) this.save();
     if (this.controls || this.scrub != null) this.paintTime();
     if (this.controls && playing && this.scrub == null && !topModal() && Date.now() - this.lastTouch > 5000) { this.controls = false; this.paint(); }
+  }
+
+  /** A jump that never gets going again must not leave a frozen picture. */
+  checkSeek() {
+    const w = this.watch;
+    if (!w || !this.ready || this.ended || this.error) return;
+    const t = this.backend.time();
+    if (w.seen != null && t > w.seen + 400 && Math.abs(t - w.to) < 60000) { this.watch = null; return; }
+    if (w.seen == null || Math.abs(t - w.to) < 60000) w.seen = w.seen == null || t < w.seen ? t : w.seen;
+    if (!this.backend.playing() && !this.buffering) { w.at = Date.now(); return; } // paused by the person
+    if (Date.now() - w.at < 15000) return;
+    this.watch = null;
+    if (w.tries < 1 && this.ownReaderAt(w.to)) return;
+    if (w.tries < 1) { this.load(this.index, w.to); this.watch = { to: w.to, at: Date.now() + 10000, tries: 1 }; return; }
+    this.onError('PLAYER_ERROR_SEEK_FAILED');
   }
 
   isPlaying() { return this.ready && !this.ended && !this.error && this.backend.playing(); }
@@ -240,7 +286,18 @@ export class PlayerScreen {
   seek(ms) {
     if (!this.ready || this.ended) return;
     const d = this.dur || 0, to = Math.max(0, d > 0 ? Math.min(ms, d - 1000) : ms);
+    if (this.mkv && !this.mkv.indexed && !(this.backend instanceof MseBackend)) {
+      if (!this.ownReaderAt(to)) {
+        toast("This copy can't be fast-forwarded: the file has no index." + (this.copies.length > 1 ? ' Try the other server.' : ''), 5000);
+        if (this.copies.length > 1) this.serverMenu();
+        return;
+      }
+      this.pending = { to, at: Date.now() };
+      this.paintTime();
+      return;
+    }
     this.pending = { to, at: Date.now() };
+    this.watch = { to, at: Date.now(), tries: this.watch && this.watch.tries || 0 };
     this.backend.seek(to);
     if (this.sub.kind === 'emb') this.drawSub('');
     this.paintTime();
@@ -266,8 +323,9 @@ export class PlayerScreen {
     main.id = 'main';
     list.push(main, b('forward', '10', () => this.seek(this.position() + 10000)));
     if (this.index < this.queue.length - 1) list.push(b('next', 'Next Episode', () => this.next()));
-    const s = b('cc', 'Subtitles', () => this.subtitleMenu());
-    s.el.classList.add('push');
+    const s = b('cc', 'Subtitles', () => this.subtitleMenu()), sv = this.copies && this.copies.length > 1 ? b('server', 'Server', () => this.serverMenu()) : null;
+    (sv || s).el.classList.add('push');
+    if (sv) list.push(sv);
     list.push(s, b('audio', 'Audio', () => this.audioMenu()));
     this.row.set(list);
     const shown = this.controls || this.scrub != null;
@@ -305,6 +363,28 @@ export class PlayerScreen {
     this.subText = text;
     this.subs.textContent = '';
     if (text) text.split('\n').forEach((l) => this.subs.appendChild(h('div', '', l)));
+  }
+
+  // ---------------------------------------------------------------- the same title on another server
+  findCopies() {
+    const it = this.item, folder = it.parentUrl || it.url.replace(/[^/]*$/, '');
+    try { return versionsOf(folder, decode(lastSegment(folder))); } catch (e) { return []; }
+  }
+  serverMenu() {
+    const v = this.copies, now = v.map((x) => this.item.url.indexOf(x.url) === 0).indexOf(true);
+    listDialog('Server', v.map((x, i) => ({ label: x.label, selected: i === now })), (i) => { if (i !== now) this.switchTo(v[i]); });
+  }
+  async switchTo(v) {
+    const gen = this.gen, pos = this.ready ? this.position() : this.lastPos || 0;
+    toast('Opening from ' + v.server + '…');
+    try {
+      const r = await sameOn(v, this.item, this.index);
+      if (gen !== this.gen || this.dead) return;
+      this.save();
+      this.ready = false; // the old copy's position is saved; the new one starts there
+      this.queue = r.queue;
+      this.load(r.index, pos);
+    } catch (e) { if (!this.dead) toast(e.message || "Couldn't open it from " + v.server, 4000); }
   }
 
   // ---------------------------------------------------------------- subtitles + audio

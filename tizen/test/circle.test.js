@@ -2,7 +2,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { setCategories, categories } from '../src/servers.js';
+import { setSources as setCategories, categories } from '../src/servers.js';
 import { circleCategories, matchPost, pathIn, posterQuery, setCircleApi } from '../src/circle.js';
 import * as catalog from '../src/catalog.js';
 import * as scraper from '../src/scraper.js';

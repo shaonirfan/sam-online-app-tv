@@ -7,6 +7,7 @@ html.playing, .playing body, .playing #app { background: transparent; }
 #app { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
 .preview-video, object { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 .preview-video { background: #000; }
+.own-video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: contain; }
 .icon { display: inline-block; line-height: 0; vertical-align: middle; }
 .icon svg { fill: currentColor; display: block; }
 canvas { display: block; }
@@ -124,6 +125,8 @@ canvas { display: block; }
 .results .chips .track { padding: 6px 32px; }
 .results .chips { padding: 8px 0; }
 .results .vgrid { margin-top: 28px; }
+.copies .chip { height: 64px; line-height: 60px; font-size: 28px; }
+.copies { padding-bottom: 0; }
 .sugg .chip { background: #16161D; font-weight: 500; font-size: 30px; }
 .sugg .chip b { font-weight: 700; }
 .hint { position: absolute; left: 760px; right: 96px; top: 500px; text-align: center; font-size: 36px; color: #7D7D88; }

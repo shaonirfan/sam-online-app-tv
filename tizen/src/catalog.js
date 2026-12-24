@@ -1,6 +1,7 @@
 /** Rows, folder classification (grid / movie / series), posters and play queues (port of CatalogRepository.kt). */
-import { categories, categoryFor } from './servers.js';
-import { decode, displayTitle, episodeLabel, folderUrl, lastSegment, naturalCompare, parentUrl, sortBy, year } from './names.js';
+import { categories, mergedAt, shownName, sourceFor } from './servers.js';
+import { listMerged, mergeTitles, versionsOf } from './versions.js';
+import { decode, displayTitle, episodeLabel, folderUrl, lastSegment, naturalCompare, parentUrl, sortBy, sortNatural, year } from './names.js';
 import { classify, findPoster, isFolder, isVideo, list, listOrEmpty, pickPoster } from './scraper.js';
 import { limiter, sleep } from './http.js';
 import * as store from './store.js';
@@ -26,9 +27,14 @@ export async function posterFor(url) {
   if (store.getPoster(folder) || store.isPosterMiss(folder)) return store.getPoster(folder);
   return posterJobs(async () => {
     if (store.getPoster(folder)) return store.getPoster(folder);
-    const cat = categoryFor(folder);
+    const cat = sourceFor(folder), shelf = mergedAt(folder);
     let p;
-    if (cat && cat.circle) {
+    if (shelf) {
+      // A merged year shows its newest title's poster.
+      const e = shelf.group && byDate(await listMerged(shelf.cat, shelf.group).catch(() => []))[0], src = e && sourceFor(e.url);
+      if (!e) return null;
+      p = src.circle ? await circlePoster(src, e.url).catch(() => null) : await findPoster(e.url);
+    } else if (cat && cat.circle) {
       try { p = await circlePoster(cat, url); } catch (e) { return null; } // website down: ask again next time
       // A year or language folder shows its newest title's poster.
       if (p === undefined) {
@@ -57,8 +63,14 @@ const byFresh = (entries) => sortBy(entries, (a, b) => freshness(b) - freshness(
 /** Newest titles of a category, crawled through its year / A-Z / season folders. */
 export async function categoryRow(cat, limit) {
   limit = limit || 20;
-  let items = await scanCategory(cat, limit);
-  if (!items.length) { await sleep(450); items = await scanCategory(cat, limit); }
+  const scan = async () => {
+    // Newest of every server in turn; a title both have appears once.
+    const parts = await Promise.all((cat.members || [cat]).map((s) => scanCategory(s, limit))), mixed = [];
+    for (let i = 0; i < limit; i++) parts.forEach((p) => { if (p[i]) mixed.push(p[i]); });
+    return mergeTitles(mixed).slice(0, limit);
+  };
+  let items = await scan();
+  if (!items.length) { await sleep(450); items = await scan(); }
   if (items.length) { rows[cat.id] = items; store.idbSet('kv', 'rows', rows); }
   return items;
 }
@@ -73,7 +85,7 @@ async function newestOnCircle(cat, limit) {
     const top = byYear ? sortBy(items, (a, b) => (parseInt(year(b.name), 10) || 0) - (parseInt(year(a.name), 10) || 0)).slice(0, 3) : byDate(items).slice(0, 8);
     items = [].concat.apply([], await Promise.all(top.map((f) => listOrEmpty(f.url)))).filter(isFolder);
   }
-  return byDate(items).slice(0, limit).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: cat.name }));
+  return byDate(items).slice(0, limit).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: shownName(e.url) }));
 }
 
 async function scanCategory(cat, limit) {
@@ -93,7 +105,7 @@ async function scanCategory(cat, limit) {
   }
   return sortBy(merged, (a, b) => b.score - a.score).map((c) => {
     if (c.poster) store.putPoster(c.url, c.poster);
-    return { title: c.title, url: c.url, poster: c.poster || store.getPoster(c.url), subtitle: cat.name };
+    return { title: c.title, url: c.url, poster: c.poster || store.getPoster(c.url), subtitle: shownName(c.url) };
   });
 }
 
@@ -128,20 +140,21 @@ const toEpisodes = (videos, series) => videos.map((e, i) => ({ title: series ? e
 /** {kind:'grid', items} or {kind:'title', item, seasons, files, isSeries}. cacheOnly = saved listings, no network. */
 export async function loadFolder(url, title, posterHint, cacheOnly) {
   const folder = folderUrl(url), opt = { cacheOnly };
-  const entries = await list(folder, opt), cat = categoryFor(folder);
+  const merged = mergedAt(folder), cat = merged ? null : sourceFor(folder);
+  const entries = merged ? await listMerged(merged.cat, merged.group, opt) : await list(folder, opt);
   const videos = videosOf(entries), folders = entries.filter(isFolder);
   const name = decode(title || lastSegment(folder));
-  const group = cat && cat.circle ? isCircleGroup(cat, folder) : GROUP.test(name) || !!(cat && folder === cat.url);
+  const group = merged ? true : cat && cat.circle ? isCircleGroup(cat, folder) : GROUP.test(name) || !!(cat && folder === cat.url);
   let seasons = !group && hasSeasons(entries) ? folders.filter((e) => isSeasonName(e.name)) : [];
   // Season folders with unusual names: peek inside the first one.
   if (!videos.length && !seasons.length && cat && cat.isSeries && folders.length && folders.length <= 40 && !group) {
     if ((await listOrEmpty(folders[0].url, opt)).some(isVideo)) seasons = folders;
   }
-  const sub = cat ? cat.name : '';
+  const sub = shownName(folder);
   if (!videos.length && !seasons.length) {
-    const items = folders.map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: sub, y: year(e.name) }));
+    const items = mergeTitles(folders.map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: sub, y: year(e.name) })));
     const years = items.filter((i) => i.y).length > items.length / 2;
-    return { kind: 'grid', items: sortBy(items, (a, b) => (years ? (b.y || 0) - (a.y || 0) : 0) || naturalCompare(a.title, b.title)) };
+    return { kind: 'grid', items: sortNatural(items, (i) => i.title, (a, b) => (years ? (b.y || 0) - (a.y || 0) : 0)) };
   }
   const poster = pickPoster(entries) || posterHint || store.getPoster(folder) || (cacheOnly ? null : await posterFor(folder));
   if (poster) store.putPoster(folder, poster);
@@ -159,7 +172,7 @@ export async function episodes(season, cacheOnly) {
 }
 
 export async function related(url) {
-  const folder = folderUrl(url), cat = categoryFor(folder);
+  const folder = folderUrl(url), cat = sourceFor(folder);
   if (!cat || folder === cat.url) return [];
   const all = (await listOrEmpty(parentUrl(folder))).filter((e) => isFolder(e) && folderUrl(e.url) !== folder);
   let seed = 7;
@@ -169,7 +182,7 @@ export async function related(url) {
     const j = Math.floor(seed / 4294967296 * (i + 1)), t = all[i];
     all[i] = all[j]; all[j] = t;
   }
-  return all.slice(0, 20).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: cat.name }));
+  return mergeTitles(all.slice(0, 24).map((e) => ({ title: e.name, url: e.url, poster: store.getPoster(e.url), subtitle: shownName(e.url) }))).slice(0, 20);
 }
 
 // ---------------------------------------------------------------- play queues
@@ -193,13 +206,37 @@ export async function siblingsPlan(videoUrl, seriesTitle, poster) {
 /** "Play" on any item: resume point, else first episode / file. */
 export async function resolvePlay(item) {
   if (item.isVideo) return siblingsPlan(item.url, item.seriesTitle || displayTitle(item.title), item.poster);
+  const last = store.lastWatchedUnder(versionsOf(item.url, item.title).map((v) => v.url));
   const c = await loadFolder(item.url, item.title, item.poster);
   if (c.kind !== 'title') throw new Error('Nothing playable in this folder');
-  const last = store.lastWatchedUnder(folderUrl(item.url));
   if (last) return siblingsPlan(last.url, displayTitle(c.item.title), c.item.poster);
   const eps = c.files.length ? c.files : c.seasons.length ? await episodes(c.seasons[0]) : [];
   if (!eps.length) throw new Error('No video files found');
   return planFor(toQueue(eps, c.item), 0);
 }
 
-export { categories };
+const numbers = (url) => {
+  const file = decode(lastSegment(url)), m = /s(\d{1,2})\s*[ ._-]*e(\d{1,3})/i.exec(file);
+  if (m) return { season: +m[1], episode: +m[2] };
+  const s = /(?:season|\bs)\s*(\d{1,2})\b/i.exec(decode(lastSegment(parentUrl(url)))), e = /^Episode (\d+)$/.exec(episodeLabel(file, 0));
+  return { season: s ? +s[1] : null, episode: e && +e[1] ? +e[1] : null };
+};
+
+/** The same film or episode in another copy of the title: {queue, index}. Throws when that copy doesn't have it. */
+export async function sameOn(version, playing, at) {
+  const c = await loadFolder(version.url, version.title, playing.poster), src = sourceFor(playing.url);
+  if (c.kind !== 'title') throw new Error('Nothing playable there');
+  if (!(src && src.isSeries) && c.files.length && !c.seasons.length) return { queue: toQueue(c.files, c.item), index: Math.min(at < c.files.length && c.files.length > 1 ? at : 0, c.files.length - 1) };
+  const want = numbers(playing.url), lists = [];
+  const right = c.seasons.filter((s) => { const m = /(\d{1,2})/.exec(displayTitle(s.name)); return want.season == null || (m && +m[1] === want.season); });
+  for (const s of right) lists.push(await episodes(s).catch(() => []));
+  if (c.files.length) lists.unshift(c.files);
+  for (const eps of lists) {
+    const i = eps.map((e) => { const n = numbers(e.url); return want.episode != null && n.episode === want.episode && (n.season == null || want.season == null || n.season === want.season); }).indexOf(true);
+    if (i >= 0) return { queue: toQueue(eps, c.item), index: i };
+  }
+  if (want.episode == null && lists.length && lists[0][at]) return { queue: toQueue(lists[0], c.item), index: at };
+  throw new Error("This episode isn't on " + version.server);
+}
+
+export { categories, versionsOf };

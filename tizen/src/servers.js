@@ -1,7 +1,8 @@
+/** Where everything comes from (sources) and what the person sees (categories: the same kind of source merged). */
 import { circleCategories } from './circle.js';
 
 /** The nine DHAKA-FLIX sections, then CircleFTP's; identical to the Android app (Servers.kt). */
-export const categories = [
+export const sources = [
   { id: 'english', name: 'English Movies', url: 'http://172.16.50.7/DHAKA-FLIX-7/English%20Movies/' },
   { id: 'english1080', name: 'English Movies 1080p', url: 'http://172.16.50.14/DHAKA-FLIX-14/English%20Movies%20%281080p%29/' },
   { id: 'imdb250', name: 'IMDb Top 250', url: 'http://172.16.50.14/DHAKA-FLIX-14/IMDb%20Top-250%20Movies/' },
@@ -13,16 +14,54 @@ export const categories = [
   { id: 'animation', name: 'Animation Movies', url: 'http://172.16.50.14/DHAKA-FLIX-14/Animation%20Movies/' },
 ].concat(circleCategories);
 
-/** Tests and the browser preview swap in a local fake server. */
-export function setCategories(list) { categories.splice(0, categories.length, ...list); }
+/** Shown category -> its sources, best one first. Sources not listed here get a category of their own. */
+const MERGED = [
+  ['english', ['english', 'english1080', 'c-english']],
+  ['hindi', ['hindi', 'c-hindi']],
+  ['south', ['south', 'c-southdub']],
+  ['series', ['series', 'c-series']],
+  ['anime', ['anime', 'c-anime']],
+  ['animation', ['animation', 'c-animation']],
+];
+export const mergedUrl = (id, group) => 'http://sam.merged/' + id + '/' + (group ? encodeURIComponent(group) + '/' : '');
 
-export function categoryFor(url) {
-  const u = url.toLowerCase();
-  return categories.filter((c) => (c.roots || []).concat(c.url).some((r) => u.indexOf(r.toLowerCase()) === 0))[0] || null;
+export const categories = [];
+function build() {
+  const done = {}, out = [];
+  sources.forEach((s) => {
+    if (done[s.id]) return;
+    const m = MERGED.filter((x) => x[1].indexOf(s.id) >= 0)[0];
+    const members = m ? m[1].map((id) => sources.filter((x) => x.id === id)[0]).filter(Boolean) : [s];
+    members.forEach((x) => { done[x.id] = true; });
+    const id = m ? m[0] : s.id, name = members[0].name.replace(' · Circle', '');
+    // One source: its own folder. Several: a made-up address that stands for all of them.
+    const c = { id, name, isSeries: !!s.isSeries, members, url: members.length > 1 ? mergedUrl(id) : s.url };
+    members.forEach((x) => { x.shown = c; });
+    out.push(c);
+  });
+  categories.splice.apply(categories, [0, categories.length].concat(out));
 }
+build();
 
-/** The real folders behind a category that is spread over several servers, else null. */
+/** Tests and the browser preview swap in a local fake server. */
+export function setSources(list) { sources.splice.apply(sources, [0, sources.length].concat(list)); build(); }
+
+/** The source a real folder or file belongs to. */
+export function sourceFor(url) {
+  const u = url.toLowerCase();
+  return sources.filter((c) => (c.roots || []).concat(c.url).some((r) => u.indexOf(r.toLowerCase()) === 0))[0] || null;
+}
+/** {cat, group} for a made-up merged address, else null. */
+export function mergedAt(url) {
+  const m = /^http:\/\/sam\.merged\/([^/]+)\/(?:([^/]+)\/)?$/.exec(url), cat = m && categories.filter((c) => c.id === m[1])[0];
+  return cat ? { cat, group: m[2] ? decodeURIComponent(m[2]) : null } : null;
+}
+/** Name shown under a title. */
+export function shownName(url) { const m = mergedAt(url), s = m ? null : sourceFor(url); return m ? m.cat.name : s ? s.shown.name : ''; }
+export const serverName = (url) => { const s = sourceFor(url); return s && s.circle ? 'CircleFTP' : 'DHAKA-FLIX'; };
+
+/** The real folders behind a source that is spread over several servers, else null. */
 export function rootsOf(url) {
-  const c = categories.filter((x) => x.roots && x.roots.length > 1 && x.url === url)[0];
+  const c = sources.filter((x) => x.roots && x.roots.length > 1 && x.url === url)[0];
   return c ? c.roots : null;
 }

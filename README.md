@@ -9,7 +9,7 @@ Jetpack Compose for TV. It is a 10-foot, D-pad-only rebuild of [BeeGear](https:/
 
 ## Sources
 
-DHAKA-FLIX (9 sections) and CircleFTP (16 sections, marked "· Circle": movies, dubbed movies, TV series, anime, documentaries, WWE, awards shows). A source that your connection can't reach is simply left out. CircleFTP's games, software and course archives aren't included, since a TV can't play them. The lists live in `Servers.kt` / `CircleFtp.kt` and `tizen/src/servers.js` / `circle.js`; a test keeps them equal.
+DHAKA-FLIX (9 sections) and CircleFTP (16 sections: movies, dubbed movies, TV series, anime, documentaries, WWE, awards shows). The same kind of section on both is one category, and a title that both have appears once: pick the server on its page or in the player. A source that your connection can't reach is simply left out. CircleFTP's games, software and course archives aren't included, since a TV can't play them. The lists live in `Servers.kt` / `CircleFtp.kt` and `tizen/src/servers.js` / `circle.js`; a test keeps them equal.
 
 ## Samsung TV (Tizen)
 

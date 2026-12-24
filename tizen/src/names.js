@@ -21,6 +21,14 @@ export function year(raw) {
   return last;
 }
 
+/** What two copies of the same movie / series have in common, whatever the server and quality: "title|first year". */
+export function titleKey(raw) {
+  const t = normalize(displayTitle(raw)), all = decode(raw).match(/(?:19[3-9]|20[0-4])\d/g) || [];
+  // The year that follows the title, not one that is part of it ("1923", "2012 (2009)").
+  const y = all.filter((v) => t.split(' ').indexOf(v) < 0)[0] || (all.length > 1 ? all[all.length - 1] : all[0]);
+  return t && y ? t + '|' + y : null;
+}
+
 export function displayTitle(raw) {
   let s = decode(raw).trim().replace(/\/+$/, '');
   if (FILE_EXT.test(s)) s = s.replace(/\.[^.]*$/, '');
@@ -32,7 +40,7 @@ export function displayTitle(raw) {
     if (at > 2) s = s.slice(0, at);
   }
   s = s.replace(/[(\[{]\s*[)\]}]/g, '').replace(/\s*[(\[{][^)\]}]*$/, '').replace(/\s+/g, ' ');
-  s = trimChars(s, ' -.,').replace(/[\s(\[-]+$/, '');
+  s = trimChars(s, ' -.,').replace(/[\s(\[-]+$/, '').replace(/(\S)\s+TV[ -]*(mini[ -]*)?series$/i, '$1');
   return s || decode(raw).trim().replace(/\/+$/, '');
 }
 
@@ -60,6 +68,22 @@ export function naturalCompare(a, b) {
     if (x !== y) return x < y ? -1 : 1;
   }
   return ra.length - rb.length;
+}
+
+/** Sorts by name (then optional first comparison), splitting every name only once: lists can hold thousands. */
+export function sortNatural(list, nameOf, before) {
+  const split = (s) => (s.toLowerCase().match(/\d+|\D+/g) || []).map((r) => (/^\d/.test(r) ? r.replace(/^0+/, '') : r)), num = (r) => r === '' || (r >= '0' && r < ':');
+  return list.map((v, i) => ({ v, i, k: split(nameOf(v)) })).sort((p, q) => {
+    const f = before ? before(p.v, q.v) : 0;
+    if (f) return f;
+    for (let i = 0; i < Math.min(p.k.length, q.k.length); i++) {
+      const x = p.k[i], y = q.k[i];
+      if (x === y) continue;
+      if (num(x) && num(y) && x.length !== y.length) return x.length - y.length;
+      return x < y ? -1 : 1;
+    }
+    return p.k.length - q.k.length || p.i - q.i;
+  }).map((p) => p.v);
 }
 
 /** Stable sort (Array.sort isn't stable before Chromium 70). */

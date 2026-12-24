@@ -119,15 +119,19 @@ export function saveProgress(p) {
   save('progress', progress);
 }
 export function removeProgress(url) { delete progress[url]; save('progress', progress); }
-export const lastWatchedUnder = (folder) => newest().filter((p) => p.url.indexOf(folder) === 0)[0] || null;
+/** folder: one address, or all copies of a title. */
+export const lastWatchedUnder = (folder) => { const all = [].concat(folder); return newest().filter((p) => all.some((f) => p.url.indexOf(f) === 0))[0] || null; };
 
 /** One entry per title: the most recently watched, still unfinished episode. */
 export function continueWatching() {
   const seen = {};
   return newest().filter((p) => {
     const k = p.parentUrl || p.url;
-    if (!inProgress(p) || seen[k]) return false;
-    return (seen[k] = true);
+    // Watched half on one server and half on the other: only the latest counts.
+    const n = (p.seriesTitle || p.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() || k;
+    if (seen[k] || seen['n|' + n]) return false;
+    seen[k] = seen['n|' + n] = true;
+    return inProgress(p);
   }).slice(0, 20);
 }
 

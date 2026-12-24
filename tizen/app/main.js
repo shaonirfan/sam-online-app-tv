@@ -2,7 +2,7 @@
 import * as store from '../src/store.js';
 import * as catalog from '../src/catalog.js';
 import * as search from '../src/search.js';
-import { setCategories } from '../src/servers.js';
+import { setSources } from '../src/servers.js';
 import { configure } from '../src/opensubtitles.js';
 import { CategoriesScreen, FolderScreen, HomeScreen, MyListScreen, SearchScreen, SettingsScreen } from './screens.js';
 import { PlayerScreen } from './player.js';
@@ -124,7 +124,7 @@ document.addEventListener('keyup', (e) => { const s = current(); if (s && s.keyu
 // ------------------------------------------------------------------ start
 (async () => {
   /* The browser preview (tools/preview.py) swaps in a fake server; a TV build never sets this. */
-  if (window.SAM_PREVIEW) { setCategories(window.SAM_PREVIEW.categories); if (window.SAM_PREVIEW.os) configure(window.SAM_PREVIEW.os); }
+  if (window.SAM_PREVIEW) { setSources(window.SAM_PREVIEW.categories); if (window.SAM_PREVIEW.os) configure(window.SAM_PREVIEW.os); }
   registerKeys();
   root.appendChild(rail.el);
   await Promise.all([store.loadPosters(), catalog.loadSavedRows()]);
