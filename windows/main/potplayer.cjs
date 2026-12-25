@@ -56,7 +56,7 @@ public static IntPtr Find(uint pid){IntPtr r=IntPtr.Zero;EnumWindows((h,l)=>{uin
 public static string Title(IntPtr h){var s=new StringBuilder(400);GetWindowText(h,s,400);return s.ToString();}
 public static long Ask(IntPtr h,int w,long l){IntPtr r;SendMessageTimeout(h,0x400,(IntPtr)w,(IntPtr)l,2,1000,out r);return r.ToInt64();}}'
 $start=[long]$env:POT_START
-while(Get-Process -Id $env:POT_PID -ErrorAction SilentlyContinue){$h=[W]::Find([uint32]$env:POT_PID);if($h -ne [IntPtr]::Zero){$d=[W]::Ask($h,0x5002,0);if($d -gt 0){if($start -gt 0){if([W]::Ask($h,0x5006,0) -eq 2){Start-Sleep -Milliseconds 700;[void][W]::Ask($h,0x5005,$start);$start=0}}else{[Console]::Out.WriteLine("$([W]::Ask($h,0x5004,0)) $d $([W]::Title($h))")}}};Start-Sleep -Milliseconds 1500}`;
+while(Get-Process -Id $env:POT_PID -ErrorAction SilentlyContinue){$h=[W]::Find([uint32]$env:POT_PID);if($h -ne [IntPtr]::Zero){$d=[W]::Ask($h,0x5002,0);if($d -gt 0){if($start -gt 0){if([W]::Ask($h,0x5006,0) -eq 2){Start-Sleep -Milliseconds 700;[void][W]::Ask($h,0x5005,$start);$start=0}}else{[Console]::Out.WriteLine("$([W]::Ask($h,0x5004,0)) $d $([W]::Title($h))")}}};Start-Sleep -Milliseconds 600}`;
 
 /** onProgress(index in items, pos, dur) while it plays; onExit() when PotPlayer is closed. */
 function play(exe, o, tmp, onProgress, onExit) {

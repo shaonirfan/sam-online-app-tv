@@ -98,9 +98,11 @@ Object.assign(app, {
   async potPlay(plan) {
     const items = plan.queue.slice(plan.index), it = items[0];
     if (potOff) { notice('PotPlayer is already playing a video from here. Close it first.', 5000); return false; }
-    const last = {}, save = () => Object.keys(last).forEach((url) => { const q = items.find((i) => i.url === url), l = last[url]; if (q && l.pos >= 5000) store.saveProgress({ url, title: q.title, seriesTitle: q.seriesTitle, parentUrl: q.parentUrl, poster: q.poster, pos: l.pos, dur: l.dur, at: l.at }); });
+    const last = {}, save = () => Object.keys(last).forEach((url) => { const q = items.find((i) => i.url === url), l = last[url]; if (q && l.pos >= 3000) store.saveProgress({ url, title: q.title, seriesTitle: q.seriesTitle, parentUrl: q.parentUrl, poster: q.poster, pos: l.pos, dur: l.dur, at: l.at }); });
     potOff = sam.onPot((e) => {
       if (e.closed) { potOff(); potOff = null; save(); bar.pot.replaceChildren(); if (!player && app.page().shown) app.page().shown(); return; }
+      // PotPlayer went on to another episode: one that was nearly over counts as finished.
+      Object.keys(last).forEach((url) => { const l = last[url]; if (url !== e.url && l.pos < l.dur && l.dur - l.pos < 8000) l.pos = l.dur; });
       last[e.url] = { pos: e.pos, dur: e.dur, at: Date.now() };
       save();
     });

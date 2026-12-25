@@ -71,6 +71,8 @@ export class HomePage {
       this.fill(r);
       return r;
     });
+    this.wait = busy('Reading the servers');
+    this.el.append(this.wait);
     this.library();
     this.refresh();
   }
@@ -88,6 +90,7 @@ export class HomePage {
     const key = r.items.map((i) => i.url).join();
     if (r.key === key) return;
     r.key = key;
+    if (r.items.length && this.wait) this.wait.hidden = true;
     this.shelf(r.el, r.cat.name, r.items.map((i) => card(i, { sub: String(year(i.title) || '') })), () => app.go('library', r.cat));
   }
   library() {
@@ -100,9 +103,11 @@ export class HomePage {
   refresh() {
     let failed = 0;
     if (this.err) { this.err.remove(); this.err = null; }
+    this.wait.hidden = this.rows.some((r) => r.items.length);
     this.rows.forEach((r) => catalog.categoryRow(r.cat).catch(() => []).then((items) => {
       if (items.length) { r.items = items; this.fill(r); } else failed++;
       if (failed === this.rows.length && this.rows.every((x) => !x.items.length)) {
+        this.wait.hidden = true;
         this.err = problem("Can't reach the servers", 'DHAKA-FLIX and CircleFTP are only available on the SAM Online network. Check that this computer is connected to it.', [button('Try again', 'refresh', () => this.refresh(), 'primary')]);
         this.el.append(this.err);
       }
