@@ -43,9 +43,14 @@ function commandLine(o, listFile) {
   if (o.sub) args.push('/sub="' + web(o.sub) + '"');
   return args;
 }
-const playlist = (items) => '#EXTM3U\n' + items.map((i) => '#EXTINF:-1,' + String(i.title).replace(/[\r\n]+/g, ' ') + '\n' + web(i.url) + '\n').join('');
-/** "[2/8] Title - PotPlayer" -> 1 */
-const indexIn = (title) => { const m = /^\[(\d+)\/\d+\]/.exec(title); return m ? +m[1] - 1 : 0; };
+/** One line each and no two alike: PotPlayer's window title is all that tells which one is playing. */
+function names(items) {
+  const n = {};
+  return items.map((i) => { const t = String(i.title).replace(/\s+/g, ' ').trim(); n[t] = (n[t] || 0) + 1; return n[t] > 1 ? t + ' (' + n[t] + ')' : t; });
+}
+const playlist = (items) => { const t = names(items); return '#EXTM3U\n' + items.map((i, k) => '#EXTINF:-1,' + t[k] + '\n' + web(i.url) + '\n').join(''); };
+/** "Some Show E02 - PotPlayer" -> its place in the list; -1 when unsure, so nothing is saved for the wrong episode. */
+const indexIn = (title, items) => (items.length === 1 ? 0 : names(items).indexOf(title.replace(/ - PotPlayer.*$/, '').replace(/\s+/g, ' ').trim()));
 
 // PotPlayer answers WM_USER messages with its position; the script prints "position duration title" until it is closed.
 // A playlist can't be told where to start, so the first position is set the same way once the video is open.
@@ -77,7 +82,7 @@ function play(exe, o, tmp, onProgress, onExit) {
       w.stdout.on('data', (d) => {
         const l = (rest + d).split(/\r?\n/);
         rest = l.pop();
-        l.forEach((x) => { const m = /^\uFEFF?(\d+) (\d+) (.*)$/.exec(x), i = m && indexIn(m[3]); if (m && o.items[i]) onProgress(i, +m[1], +m[2]); });
+        l.forEach((x) => { const m = /^\uFEFF?(\d+) (\d+) (.*)$/.exec(x), i = m ? indexIn(m[3], o.items) : -1; if (i >= 0) onProgress(i, +m[1], +m[2]); });
       });
       p.once('exit', () => { w.kill(); onExit(); });
     });

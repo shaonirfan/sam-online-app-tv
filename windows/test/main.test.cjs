@@ -20,5 +20,10 @@ test('PotPlayer command line', () => {
   assert.equal(one('http://h/a" /x "b.mkv')[0], '"http://h/a%22%20/x%20%22b.mkv"');
   assert.throws(() => one('file:///c:/x'), /web address/);
   assert.equal(pot.playlist([{ title: 'S01\nE01', url: 'http://h/1.mkv' }, { title: 'E02', url: 'http://h/2.mkv' }]), '#EXTM3U\n#EXTINF:-1,S01 E01\nhttp://h/1.mkv\n#EXTINF:-1,E02\nhttp://h/2.mkv\n');
-  assert.equal(pot.indexIn('[3/8] E03 - PotPlayer'), 2); assert.equal(pot.indexIn('film.mkv - PotPlayer'), 0);
+  // Titles as the real PotPlayer 26.10 shows them.
+  const eps = ['S01 · E01', 'S01 · E02', 'S01 · E02'].map((title, i) => ({ title: 'Some Show ' + title, url: 'http://h/' + i }));
+  assert.equal(pot.indexIn('Some Show S01 · E02 - PotPlayer', eps), 1);
+  assert.equal(pot.indexIn('Some Show S01 · E02 (2) - PotPlayer', eps), 2);
+  assert.equal(pot.indexIn('PotPlayer', eps), -1);
+  assert.equal(pot.indexIn('film.mkv - PotPlayer', eps.slice(0, 1)), 0);
 });
