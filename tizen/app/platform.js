@@ -21,14 +21,6 @@ export function registerKeys() {
   want.forEach((k) => quiet(() => tizen.tvinputdevice.registerKey(k)));
 }
 
-// Hooks the Windows app fills in with its own version of this file.
-export const thisDevice = 'TV';
-export const attach = () => {};
-export const playElsewhere = () => false;
-export const playerExtras = () => [];
-export const extraSettings = () => [];
-export const installUpdate = null;
-
 export function exitApp() { if (isTizen) quiet(() => tizen.application.getCurrentApplication().exit()); else window.close(); }
 
 export function deviceInfo() {

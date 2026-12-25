@@ -1,0 +1,369 @@
+/** Everything except the player: home, library, folders, title, search, lists and settings. */
+/* global sam, __VERSION__ */
+import * as catalog from '../../tizen/src/catalog.js';
+import * as online from '../../tizen/src/opensubtitles.js';
+import * as store from '../../tizen/src/store.js';
+import { mergedAt, serverName, shownName, sources } from '../../tizen/src/servers.js';
+import { clearListings, forgetMemory } from '../../tizen/src/scraper.js';
+import { decode, displayTitle, folderUrl, lastSegment, parentUrl, year } from '../../tizen/src/names.js';
+import { rebuild, search, state as index } from '../../tizen/src/search.js';
+import { SORTS, categories, quality, setWatched, sorted, titlesOf, watched } from './library.js';
+import { VGrid, button, clock, dialog, h, icon, iconButton, menu, notice, number, picker, poster, reason } from './ui.js';
+import { app } from './app.js';
+
+const view = Object.assign({ mode: 'grid', size: 168, sort: 'new' }, store.load('view', {}));
+const saveView = () => store.save('view', view);
+const plural = (n, w) => number(n) + ' ' + w + (n === 1 ? '' : 's');
+const join = (list) => list.filter(Boolean).join(', ');
+
+// ------------------------------------------------------------------ one title in a grid or table
+/** opt: {sub, progress, go} */
+export function card(item, opt) {
+  opt = opt || {};
+  const c = h('button.card', { title: decode(item.title), onclick: () => (opt.go || (() => app.open(item)))(), oncontextmenu: (e) => { e.preventDefault(); app.itemMenu(e, item, opt); } }, [
+    h('div.frame', [poster(item), opt.progress != null && h('div.prog', h('i', { style: 'width:' + Math.round(opt.progress * 100) + '%' })), h('span.quick', { title: 'Play', onclick: (e) => { e.stopPropagation(); (opt.go || (() => app.playItem(item)))(); } }, icon('play', 16))]),
+    h('div.name', opt.name || displayTitle(item.title)), h('div.sub', opt.sub != null ? opt.sub : join([item.y || year(item.title), item.subtitle])),
+  ]);
+  return c;
+}
+const COLS = 'minmax(0,1fr) 70px 130px 190px 110px';
+function row(item) {
+  return h('button.tr', { style: 'grid-template-columns:' + COLS, title: decode(item.title), onclick: () => app.open(item), oncontextmenu: (e) => { e.preventDefault(); app.itemMenu(e, item, {}); } }, [
+    h('span.tname', [poster(item, 'mini'), h('span', displayTitle(item.title))]), h('span', String(item.y || year(item.title) || '')), h('span', (item.q || [quality(decode(item.title))]).join(', ')), h('span', (item.servers || [serverName(item.url)]).join(', ')), h('span', item.d ? new Date(item.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''),
+  ]);
+}
+
+/** Grid or table of titles with the switch between them. */
+class Listing {
+  constructor(scroller) {
+    this.head = h('div.th', { style: 'grid-template-columns:' + COLS }, ['Title', 'Year', 'Quality', 'Server', 'Added'].map((t) => h('span', t)));
+    this.grid = new VGrid(scroller, { size: () => (view.mode === 'grid' ? { min: view.size, ratio: 1.5, height: 48, gap: 20 } : { cols: 1, height: 44, gap: 0 }), render: (i) => (view.mode === 'grid' ? card(i, { sub: join([i.y || year(i.title), i.q && i.q[0]]) }) : row(i)) });
+    this.el = h('div.listing', [this.head, this.grid.el]);
+    this.tools = h('div.tools', [this.sizer = h('input.range', { type: 'range', min: '120', max: '260', step: '4', title: 'Poster size', 'aria-label': 'Poster size', oninput: (e) => { view.size = +e.target.value; saveView(); this.grid.layout(); } }), this.g = iconButton('grid', 'Posters', () => this.mode('grid')), this.r = iconButton('rows', 'List', () => this.mode('list'))]);
+    this.sizer.value = view.size;
+    this.mode(view.mode);
+  }
+  mode(m) {
+    view.mode = m; saveView();
+    this.head.hidden = this.sizer.disabled = false;
+    this.head.hidden = m === 'grid'; this.sizer.style.visibility = m === 'grid' ? '' : 'hidden';
+    this.g.classList.toggle('on', m === 'grid'); this.r.classList.toggle('on', m !== 'grid');
+    this.grid.sig = null; this.grid.clear(); this.grid.layout();
+  }
+  set(items) { this.grid.set(items); }
+  destroy() { this.grid.destroy(); }
+}
+
+function problem(title, text, buttons) { return h('div.problem', [h('h2', title), h('p', text), buttons && h('div.dbtns', buttons)]); }
+const busy = (text) => h('div.busy', [h('i.spin'), text]);
+
+// ------------------------------------------------------------------ home
+export class HomePage {
+  constructor() {
+    this.name = 'home'; this.title = 'Home';
+    this.el = h('div.page.home');
+    this.top = h('section.shelf'); this.mine = h('section.shelf');
+    this.el.append(this.top, this.mine);
+    const saved = catalog.savedRows();
+    this.rows = categories.map((cat) => {
+      const r = { cat, items: saved[cat.id] || [], el: h('section.shelf') };
+      this.el.append(r.el);
+      this.fill(r);
+      return r;
+    });
+    this.wait = busy('Reading the servers');
+    this.el.append(this.wait);
+    this.library();
+    this.refresh();
+  }
+  shelf(el, title, cards, more, cls) {
+    el.hidden = !cards.length;
+    if (!cards.length) return;
+    const strip = h('div.strip' + (cls ? '.' + cls : ''), cards), by = (d) => strip.scrollBy({ left: d * strip.clientWidth * 0.85, behavior: 'smooth' });
+    const l = iconButton('left', 'Back', () => by(-1), 'small'), r = iconButton('right', 'More', () => by(1), 'small');
+    const paint = () => { l.hidden = r.hidden = strip.scrollWidth <= strip.clientWidth + 1; l.disabled = strip.scrollLeft < 4; r.disabled = strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4; };
+    strip.addEventListener('scroll', paint, { passive: true });
+    new ResizeObserver(paint).observe(strip);
+    el.replaceChildren(h('header', [h('h2', title), more && h('button.link', { onclick: more }, 'Show all'), h('span.grow'), l, r]), strip);
+  }
+  fill(r) {
+    const key = r.items.map((i) => i.url).join();
+    if (r.key === key) return;
+    r.key = key;
+    if (r.items.length && this.wait) this.wait.hidden = true;
+    this.shelf(r.el, r.cat.name, r.items.map((i) => card(i, { sub: String(year(i.title) || '') })), () => app.go('library', r.cat));
+  }
+  library() {
+    this.shelf(this.top, 'Continue watching', store.continueWatching().map((p) => {
+      const it = { title: p.seriesTitle || p.title, url: p.parentUrl || p.url, poster: p.poster };
+      return h('button.cont', { onclick: () => app.resume(p), oncontextmenu: (e) => { e.preventDefault(); app.itemMenu(e, it, { progress: p }); } }, [poster(it, 'small'), h('div', [h('div.name', displayTitle(it.title)), h('div.sub', p.seriesTitle && p.title !== p.seriesTitle ? p.title : ''), h('div.prog', h('i', { style: 'width:' + Math.round(store.fraction(p) * 100) + '%' })), h('div.sub', clock(p.dur - p.pos) + ' left')])]);
+    }), () => app.go('history'), 'wide');
+    this.shelf(this.mine, 'My list', store.getMyList().slice(0, 30).map((i) => card(i)), () => app.go('mylist'));
+  }
+  refresh() {
+    let failed = 0;
+    if (this.err) { this.err.remove(); this.err = null; }
+    this.wait.hidden = this.rows.some((r) => r.items.length);
+    this.rows.forEach((r) => catalog.categoryRow(r.cat).catch(() => []).then((items) => {
+      if (items.length) { r.items = items; this.fill(r); } else failed++;
+      if (failed === this.rows.length && this.rows.every((x) => !x.items.length)) {
+        this.wait.hidden = true;
+        this.err = problem("Can't reach the servers", 'DHAKA-FLIX and CircleFTP are only available on the SAM Online network. Check that this computer is connected to it.', [button('Try again', 'refresh', () => this.refresh(), 'primary')]);
+        this.el.append(this.err);
+      }
+    }));
+  }
+  shown() { this.library(); }
+  reload() { forgetMemory(); this.refresh(); notice('Refreshing'); }
+}
+
+// ------------------------------------------------------------------ a whole category
+export class LibraryPage {
+  constructor(cat) {
+    this.name = 'library'; this.id = cat.id; this.title = cat.name; this.cat = cat;
+    this.f = { text: '', year: 0, q: '', server: '' };
+    this.el = h('div.page');
+    this.count = h('span.count');
+    this.list = new Listing(this.el);
+    const refresh = () => this.paint();
+    this.years = picker('Year', [[0, 'All']], 0, (v) => { this.f.year = v; refresh(); });
+    this.qs = picker('Quality', [['', 'All']], '', (v) => { this.f.q = v; refresh(); });
+    this.sv = picker('Server', [['', 'All']], '', (v) => { this.f.server = v; refresh(); });
+    this.sort = picker('Sort', SORTS, view.sort, (v) => { view.sort = v; saveView(); refresh(); });
+    this.find = h('input.filter', { type: 'text', placeholder: 'Filter this list', spellcheck: 'false', oninput: () => { this.f.text = this.find.value.trim().toLowerCase(); refresh(); } });
+    this.body = h('div');
+    this.el.append(h('header.bar', [h('h1', this.title), this.count, h('span.grow'), h('button.link', { onclick: () => app.go('folder', { title: cat.name, url: cat.url }) }, 'Browse folders')]), h('div.bar.sticky', [this.find, this.years, this.qs, this.sv, this.sort, h('span.grow'), this.list.tools]), this.body, this.list.el);
+    this.load();
+  }
+  load() {
+    this.stamp = index.count + '|' + index.builtAt;
+    this.all = titlesOf(this.cat);
+    const uniq = (f) => [...new Set(this.all.flatMap(f))].filter(Boolean), tally = (f, v) => number(this.all.filter((t) => f(t).includes(v)).length);
+    const ys = (t) => [t.y], qs = (t) => t.q, ss = (t) => t.servers;
+    this.years.setOptions([[0, 'All']].concat(uniq(ys).sort((a, b) => b - a).map((y) => [y, String(y), tally(ys, y)])), this.f.year);
+    this.qs.setOptions([['', 'All']].concat(uniq(qs).sort((a, b) => parseInt(b, 10) - parseInt(a, 10)).map((q) => [q, q, tally(qs, q)])), this.f.q);
+    this.sv.setOptions([['', 'All']].concat(uniq(ss).map((s) => [s, s, tally(ss, s)])), this.f.server);
+    this.sv.hidden = uniq(ss).length < 2;
+    this.paint();
+  }
+  paint() {
+    const f = this.f, words = f.text.split(/[^\p{L}\p{N}]+/u).filter(Boolean); // each typed word starts a word of the title: "1" finds 1 and 10, not 21
+    const items = sorted(this.all.filter((t) => (!f.year || t.y === f.year) && (!f.q || t.q.includes(f.q)) && (!f.server || t.servers.includes(f.server)) && words.every((w) => (' ' + t.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')).includes(' ' + w))), view.sort);
+    this.count.textContent = items.length === this.all.length ? plural(items.length, 'title') : number(items.length) + ' of ' + plural(this.all.length, 'title');
+    this.body.replaceChildren(...(items.length ? [] : [this.all.length ? problem('Nothing matches', 'Change or clear the filters to see more titles.') : index.building ? busy('Reading the servers for the first time. Titles appear here as they are found.') : problem('No titles yet', "The list of titles hasn't been read from the servers.", [button('Read it now', 'refresh', () => { rebuild(); this.paint(); }, 'primary')])]));
+    this.list.el.hidden = !items.length;
+    this.list.set(items);
+  }
+  /** Index news: keep the scroll position, only redraw when something changed. */
+  indexed() { if (this.stamp !== index.count + '|' + index.builtAt || (!index.building && !this.all.length)) this.load(); }
+  shown() { this.list.grid.layout(); this.indexed(); }
+  destroy() { this.list.destroy(); }
+}
+
+// ------------------------------------------------------------------ search, my list, history
+export class SearchPage {
+  constructor(q) {
+    this.name = 'search'; this.title = 'Search'; this.kind = 'all';
+    this.el = h('div.page');
+    this.h1 = h('h1'); this.count = h('span.count'); this.tabs = h('div.seg'); this.body = h('div');
+    this.list = new Listing(this.el);
+    this.el.append(h('header.bar', [this.h1, this.count]), h('div.bar.sticky', [this.tabs, h('span.grow'), this.list.tools]), this.body, this.list.el);
+    this.set(q || '');
+  }
+  set(q) {
+    this.q = q; this.h1.textContent = q ? 'Results for “' + q + '”' : 'Search';
+    this.hits = search(q, 400).map((r) => Object.assign(r, { y: +(year(r.title) || 0), q: [quality(decode(r.title))].filter(Boolean), servers: r.both ? ['DHAKA-FLIX', 'CircleFTP'] : [serverName(r.url)] }));
+    this.paint();
+  }
+  paint() {
+    const k = { all: this.hits, movies: this.hits.filter((r) => !r.isSeries), series: this.hits.filter((r) => r.isSeries) };
+    this.tabs.replaceChildren(...[['all', 'All'], ['movies', 'Movies'], ['series', 'Series']].map(([id, l]) => h('button' + (this.kind === id ? '.on' : ''), { onclick: () => { this.kind = id; this.paint(); } }, l + ' ' + number(k[id].length))));
+    const items = k[this.kind];
+    this.body.replaceChildren(...(items.length || !this.q ? [] : [problem('No titles found', index.building ? 'The servers are still being read, so the list is not complete yet.' : 'Check the spelling, or try fewer words.')]));
+    this.list.el.hidden = !items.length;
+    this.list.set(items);
+  }
+  indexed() { if (index.building && this.at && Date.now() - this.at < 2500) return; this.at = Date.now(); if (this.stamp !== index.count) { this.stamp = index.count; const y = this.el.scrollTop; this.set(this.q); this.el.scrollTop = y; } }
+  shown() { this.list.grid.layout(); app.searchText(this.q); }
+  destroy() { this.list.destroy(); }
+}
+export class MyListPage {
+  constructor() {
+    this.name = 'mylist'; this.title = 'My list';
+    this.el = h('div.page');
+    this.count = h('span.count'); this.body = h('div'); this.list = new Listing(this.el);
+    this.el.append(h('header.bar', [h('h1', 'My list'), this.count, h('span.grow'), this.list.tools]), this.body, this.list.el);
+  }
+  shown() {
+    const items = store.getMyList();
+    this.count.textContent = plural(items.length, 'title');
+    this.body.replaceChildren(...(items.length ? [] : [problem('Your list is empty', 'Right-click any title and choose “Add to my list” to keep it here.')]));
+    this.list.el.hidden = !items.length;
+    this.list.set(items);
+  }
+  destroy() { this.list.destroy(); }
+}
+export class HistoryPage {
+  constructor() { this.name = 'history'; this.title = 'History'; this.el = h('div.page'); }
+  shown() {
+    const all = Object.values(store.load('progress', {})).filter((p) => p.dur > 1).sort((a, b) => b.at - a.at), days = new Map();
+    all.forEach((p) => { const d = new Date(p.at).toDateString(); if (!days.has(d)) days.set(d, []); days.get(d).push(p); });
+    const name = (d) => (d === new Date().toDateString() ? 'Today' : d === new Date(Date.now() - 864e5).toDateString() ? 'Yesterday' : new Date(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }));
+    this.el.replaceChildren(h('header.bar', [h('h1', 'History'), h('span.count', plural(all.length, 'video')), h('span.grow'), all.length ? button('Clear history', null, () => { const d = dialog('Clear history?', h('p', 'This also forgets where you stopped in every video.'), [button('Cancel', null, () => d.close()), button('Clear history', null, () => { all.forEach((p) => store.removeProgress(p.url)); d.close(); this.shown(); }, 'primary')]); }) : null]),
+      ...(all.length ? [...days].map(([d, list]) => h('section.hist', [h('h2', name(d)), ...list.map((p) => {
+        const it = { title: p.seriesTitle || p.title, url: p.parentUrl || p.url, poster: p.poster };
+        return h('button.tr', { style: 'grid-template-columns:minmax(0,1fr) 220px 110px 70px', onclick: () => app.resume(p), oncontextmenu: (e) => { e.preventDefault(); app.itemMenu(e, it, { progress: p }); } }, [h('span.tname', [poster(it, 'mini'), h('span', displayTitle(it.title) + (p.seriesTitle && p.title !== p.seriesTitle ? ', ' + p.title : ''))]), h('div.prog', h('i', { style: 'width:' + Math.round(store.fraction(p) * 100) + '%' })), h('span', store.fraction(p) > 0.95 ? 'Finished' : clock(p.dur - p.pos) + ' left'), h('span', new Date(p.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))]);
+      })])) : [problem('Nothing watched yet', 'Videos you play are listed here, with the place where you stopped.')]));
+  }
+}
+
+// ------------------------------------------------------------------ a folder or a title
+export class FolderPage {
+  constructor(item) {
+    this.name = 'folder'; this.item = item; this.url = folderUrl(item.url); this.title = displayTitle(item.title);
+    this.el = h('div.page');
+    this.load();
+  }
+  async load(keep) {
+    if (!keep) this.el.replaceChildren(busy('Opening ' + displayTitle(this.item.title)));
+    // Started on another copy last time: open that one.
+    if (!this.chosen) {
+      this.chosen = true;
+      const all = catalog.versionsOf(this.url, this.item.title), last = all.length > 1 && store.lastWatchedUnder(all.map((v) => v.url)), v = last && all.find((x) => last.url.startsWith(x.url));
+      if (v) this.at(v);
+    }
+    const it = this.item, alive = () => !this.dead && it === this.item;
+    const saved = await catalog.loadFolder(it.url, it.title, it.poster, true).catch(() => null);
+    if (!alive()) return;
+    if (saved) this.apply(saved);
+    try {
+      const fresh = await catalog.loadFolder(it.url, it.title, it.poster);
+      if (alive() && JSON.stringify(fresh) !== JSON.stringify(saved)) this.apply(fresh);
+    } catch (e) {
+      if (saved || !alive()) return;
+      for (const v of catalog.versionsOf(this.url, it.title).filter((x) => x.url !== this.url)) {
+        const c = await catalog.loadFolder(v.url, v.title, it.poster).catch(() => null);
+        if (!alive()) return;
+        if (!c || c.kind !== 'title') continue;
+        notice(serverName(it.url) + " isn't answering. Opened the copy on " + v.server + '.', 5000);
+        this.at(v);
+        this.apply(c);
+        return;
+      }
+      const who = mergedAt(folderUrl(it.url)) ? 'The servers' : serverName(it.url);
+      this.el.replaceChildren(problem("Couldn't open " + displayTitle(it.title), e.status === 404 ? 'It is no longer on ' + who + '.' : who + (who === 'The servers' ? " aren't" : " isn't") + ' answering. (' + e.message + ')', [button('Try again', 'refresh', () => this.load(), 'primary'), button('Go back', null, () => app.back())]));
+    }
+  }
+  at(v) { this.item = { title: v.title, url: v.url, poster: this.item.poster }; this.url = folderUrl(v.url); }
+  apply(c) {
+    this.c = c;
+    if (c.kind === 'grid') this.grid(c); else this.titlePage(c);
+  }
+  grid(c) {
+    if (!this.list) this.list = new Listing(this.el);
+    this.el.replaceChildren(h('header.bar', [h('h1', decode(this.item.title)), h('span.count', plural(c.items.length, 'item')), h('span.grow'), this.list.tools]), c.items.length ? this.list.el : problem('This folder is empty', 'There are no videos or folders in it.'));
+    this.list.set(c.items.map((i) => Object.assign({ q: [quality(decode(i.title))].filter(Boolean), servers: mergedAt(i.url) ? [] : [serverName(i.url)] }, i)));
+  }
+
+  titlePage(c) {
+    const t = c.item, versions = catalog.versionsOf(this.url, this.item.title);
+    this.versions = versions;
+    this.urls = versions.map((v) => v.url);
+    this.actions = h('div.actions'); this.facts = h('p.facts'); this.state = h('div.state'); this.files = h('section.files');
+    const kids = [h('div.title', [poster(t, 'large'), h('div.about', [h('h1', displayTitle(t.title)), this.facts, this.state, this.actions])])];
+    if (versions.length > 1) {
+      kids.push(h('section', [h('h2', 'Versions'), h('div.table', versions.map((v) => {
+        const p = v.label.split(' · ');
+        return h('button.tr' + (v.url === this.url ? '.on' : ''), { style: 'grid-template-columns:24px 130px 200px minmax(0,1fr)', title: decode(v.title), onclick: () => this.pick(v) }, [h('span.radio'), h('span', p[0]), h('span', p[1] || ''), h('span.dim', p.slice(2).join(', ') || decode(v.title))]);
+      }))]));
+    }
+    kids.push(this.files, this.more = h('section.shelf', { hidden: true }));
+    this.el.replaceChildren(...kids);
+    if (c.seasons.length) {
+      const last = store.lastWatchedUnder(this.urls), want = (n) => c.seasons.findIndex((s) => { const m = /(\d{1,2})/.exec(displayTitle(s.name)); return m && +m[1] === n; });
+      let i = this.season != null ? want(this.season) : last ? c.seasons.findIndex((s) => last.url.startsWith(folderUrl(s.url))) : 0;
+      if (i < 0) i = 0;
+      this.pickSeason(i);
+    } else { this.eps = c.files; this.paintFiles(); }
+    this.paintTop();
+    if (this.related) HomePage.prototype.shelf(this.more, 'In the same folder', this.related.map((i) => card(i, { sub: String(year(i.title) || '') })));
+    else catalog.related(this.url).then((l) => { this.related = l; if (!this.dead && this.more) HomePage.prototype.shelf(this.more, 'In the same folder', l.map((i) => card(i, { sub: String(year(i.title) || '') }))); });
+  }
+  async pickSeason(i) {
+    const s = this.c.seasons[i], m = /(\d{1,2})/.exec(displayTitle(s.name));
+    this.si = i; this.season = m ? +m[1] : null; this.eps = null;
+    this.paintFiles();
+    const old = await catalog.episodes(s, true).catch(() => null);
+    if (this.dead || this.si !== i || this.c.seasons[i] !== s) return;
+    if (old) { this.eps = old; this.paintFiles(); }
+    const now = await catalog.episodes(s).catch(() => null);
+    if (this.dead || this.si !== i || this.c.seasons[i] !== s) return;
+    this.eps = now || old || []; this.lost = !now && !old;
+    this.paintFiles(); this.paintTop();
+  }
+  paintTop() {
+    const c = this.c, t = c.item, f = c.files[0], last = store.lastWatchedUnder(this.urls), on = store.inProgress(last), mine = this.urls.filter(store.isSaved);
+    const fact = (x) => x && h('span', x);
+    this.facts.replaceChildren(...[fact(year(t.title)), fact(shownName(this.url)), fact(c.seasons.length ? plural(c.seasons.length, 'season') : c.isSeries ? plural(c.files.length, 'episode') : null), fact(quality(decode(this.item.title)) || (f && quality(decode(f.url)))), !c.isSeries && fact(f && f.size), fact(serverName(this.url))].filter(Boolean));
+    this.state.replaceChildren(...(on ? [h('div.prog', h('i', { style: 'width:' + Math.round(store.fraction(last) * 100) + '%' })), h('span', (c.isSeries ? last.title + ', ' : '') + clock(last.dur - last.pos) + ' left')] : []));
+    const start = () => app.playItem({ title: t.title, url: this.url, poster: t.poster });
+    this.actions.replaceChildren(button(on ? 'Resume' : 'Play', 'play', start, 'primary'), ...[on && !c.isSeries && button('Play from start', null, () => app.play(Object.assign(catalog.planFor(catalog.toQueue(c.files, t), 0), { start: 0 }))),
+      app.pot.path && button('Open in PotPlayer', 'external', () => app.playItem({ title: t.title, url: this.url, poster: t.poster }, 'pot')),
+      button(mine.length ? 'In my list' : 'Add to my list', mine.length ? 'check' : 'plus', () => { app.toggleList({ url: mine[0] || this.url, title: t.title, poster: t.poster, subtitle: t.subtitle }); this.paintTop(); }),
+      iconButton('more', 'More', (e) => app.itemMenu(e.currentTarget, { title: t.title, url: this.url, poster: t.poster }, { short: true }))].filter(Boolean));
+  }
+  paintFiles() {
+    const c = this.c, eps = this.eps, t = c.item;
+    const head = [h('h2', c.isSeries ? 'Episodes' : 'Files')];
+    if (c.seasons.length > 1) head.push(picker('', c.seasons.map((s, i) => [i, displayTitle(s.name)]), this.si, (i) => this.pickSeason(i))); else if (c.seasons.length) head.push(h('span.count', displayTitle(c.seasons[0].name)));
+    if (eps) head.push(h('span.count', plural(eps.length, c.isSeries ? 'episode' : 'file')), h('span.grow'), c.isSeries && eps.length ? h('button.link', { onclick: () => { setWatched(eps, !eps.every((e) => watched(e.url)), t); this.paintFiles(); this.paintTop(); } }, eps.every((e) => watched(e.url)) ? 'Mark season as unwatched' : 'Mark season as watched') : null);
+    const cols = 'grid-template-columns:36px ' + (c.isSeries ? '100px ' : '') + 'minmax(0,1fr) 130px 90px 36px', play = (i, how) => app.play(catalog.planFor(catalog.toQueue(eps, t), i), how);
+    this.files.replaceChildren(h('header.bar', head.filter(Boolean)), !eps ? busy('Reading the folder') : !eps.length ? problem(this.lost ? "This season can't be read right now" : 'No video files here', this.lost ? serverName(this.url) + " isn't answering." : 'The folder has no videos in it.', this.lost && [button('Try again', 'refresh', () => this.pickSeason(this.si), 'primary')]) : h('div.table', eps.map((e, i) => {
+      const p = store.progressFor(e.url), f = store.fraction(p), done = watched(e.url);
+      const more = (at) => menu(at, [{ label: 'Play', go: () => play(i) }, app.pot.path && { label: 'Open in PotPlayer', go: () => play(i, 'pot') }, { label: done ? 'Mark as unwatched' : 'Mark as watched', go: () => { setWatched([e], !done, t); this.paintFiles(); this.paintTop(); } }, '-', { label: 'Copy link', go: () => app.copy(e.url) }]);
+      return h('div.tr.file' + (done ? '.done' : ''), { style: cols, tabIndex: 0, title: decode(lastSegment(e.url)), onclick: () => play(i), onkeydown: (k) => { if (k.key === 'Enter') play(i); }, oncontextmenu: (k) => { k.preventDefault(); more({ x: k.clientX, y: k.clientY }); } }, [
+        h('span.no', [done ? icon('check', 14) : h('b', String(i + 1)), icon('play', 14)]), c.isSeries && h('span', e.title), h('span.dim', decode(lastSegment(e.url))), f > 0.02 && !done ? h('div.prog', { title: clock(p.dur - p.pos) + ' left' }, h('i', { style: 'width:' + Math.round(f * 100) + '%' })) : h('span'), h('span.num', e.size || ''), h('span', { onclick: (k) => k.stopPropagation() }, iconButton('more', 'More', (k) => more(k.currentTarget), 'small'))]);
+    })));
+  }
+  pick(v) { if (v.url === this.url) return; this.at(v); this.load(true); }
+  shown() { if (this.list) this.list.grid.layout(); if (this.c && this.c.kind === 'title') { this.paintTop(); if (this.eps) this.paintFiles(); } }
+  reload() { forgetMemory(); this.load(true); }
+  destroy() { this.dead = true; if (this.list) this.list.destroy(); }
+}
+
+// ------------------------------------------------------------------ settings
+export class SettingsPage {
+  constructor() { this.name = 'settings'; this.title = 'Settings'; this.el = h('div.page.settings'); }
+  shown() { this.paint(); }
+  paint() {
+    const s = store.settings, u = app.update, opt = (key, list, after) => picker('', list, s[key], (v) => { store.setSetting(key, v); if (after) after(v); });
+    const line = (title, text, control) => h('div.line', [h('div', [h('b', title), text && h('p', text)]), h('div.ctl', control)]);
+    const toggle = (key) => h('input.sw', { type: 'checkbox', checked: !!s[key], 'aria-label': key, onchange: (e) => store.setSetting(key, e.target.checked) });
+    const words = { checking: 'Checking for updates', latest: 'You have the newest version.', found: 'Version ' + u.version + ' is ready to install.', loading: 'Downloading version ' + u.version + ', ' + Math.round((u.part || 0) * 100) + '%', installing: 'Installing. The app restarts by itself.', failed: "Couldn't update: " + u.error + '.' }[u.state] || '';
+    const top = this.el.scrollTop;
+    this.el.replaceChildren(...[h('header.bar', h('h1', 'Settings')),
+      h('section', [h('h2', 'Playback'),
+        line('Video player', app.pot.path ? 'PotPlayer opens in its own window. Where you stop is saved in both.' : "PotPlayer wasn't found on this computer. Install it or point to it to use it here.", app.pot.path ? opt('player', [['app', 'Built-in player'], ['pot', 'PotPlayer']]) : button('Locate PotPlayer', null, () => app.pot.locate().then(() => this.paint()))),
+        line('Play the next episode automatically', null, toggle('autoplayNext')),
+        line('Preferred audio', 'Used when a video has several languages.', opt('audioLanguage', store.LANG_AUDIO)),
+        line('Preferred subtitles', null, opt('subtitleLanguage', store.LANG_SUBS)),
+        line('Arrow keys jump', null, opt('skip', [[5, '5 seconds'], [10, '10 seconds'], [15, '15 seconds'], [30, '30 seconds']]))]),
+      h('section', [h('h2', 'Appearance'), line('Theme', null, picker('', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as Windows']], app.info.theme, (v) => { app.info.theme = v; sam.window('theme', v); })), line('Text and picture size', 'Ctrl and + or − changes it, Ctrl+0 resets it.', null)]),
+      online.isConfigured() && h('section', [h('h2', 'Online subtitles'), line('OpenSubtitles account', s.osUser ? 'Signed in as ' + s.osUser + '. 20 downloads a day.' : 'Works without an account for 5 downloads a day, or 20 with a free one.', s.osUser ? button('Sign out', null, () => { store.setSetting('osUser', ''); store.setSetting('osPass', ''); online.logout(); this.paint(); }) : button('Sign in', null, () => this.signIn()))]),
+      h('section', [h('h2', 'Library'), line('Title list', index.building ? 'Reading the servers, ' + number(index.count) + ' titles so far.' : number(index.count) + ' titles' + (index.builtAt ? ', updated ' + new Date(index.builtAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '') + '. It refreshes once a day.', button('Update now', 'refresh', () => { rebuild(); this.paint(); })), line('Saved folders and pictures', 'Clear these if a folder or poster looks out of date.', button('Clear', null, () => { clearListings(); store.clearPosters(); notice('Cleared'); }))]),
+      h('section', [h('h2', 'About'), line('SAM Online TV ' + __VERSION__, words, [u.state === 'found' ? button('Install', 'download', () => app.install(), 'primary') : button('Check for updates', 'refresh', () => app.checkUpdate(true)), (u.state === 'failed' || app.info.portable) && button('Open download page', 'external', () => sam.update('page'))].filter(Boolean)),
+        line('System', join([app.info.os, 'mpv 0.42', app.pot.path && 'PotPlayer found', app.info.portable && 'portable copy', app.lastError && 'last playback error: ' + app.lastError]), button('Copy details', null, () => app.copy('SAM Online TV ' + __VERSION__ + '\n' + app.info.os + '\nPotPlayer: ' + (app.pot.path || 'not found') + '\nLast error: ' + (app.lastError || 'none') + '\nUpdate: ' + (u.error || u.state || '-')))), line('Keyboard shortcuts', null, button('Show', null, () => app.shortcuts()))])].filter(Boolean));
+    this.el.scrollTop = top;
+  }
+  signIn() {
+    const user = h('input.field', { type: 'text', autocomplete: 'off' }), pass = h('input.field', { type: 'password' }), msg = h('p.msg');
+    const go = async () => {
+      if (!user.value.trim() || !pass.value) return;
+      msg.textContent = 'Signing in';
+      try { const n = await online.login(user.value.trim(), pass.value); store.setSetting('osUser', user.value.trim()); store.setSetting('osPass', pass.value); d.close(); notice('Signed in. ' + n + ' downloads a day.'); this.paint(); } catch (e) { msg.textContent = e.message; }
+    };
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    const d = dialog('Sign in to OpenSubtitles', [h('label', ['Username', user]), h('label', ['Password', pass]), msg], [button('Cancel', null, () => d.close()), button('Sign in', null, go, 'primary')]);
+  }
+  indexed() { if (!this.t) this.t = setTimeout(() => { this.t = 0; if (app.page() === this) this.paint(); }, 1200); }
+}

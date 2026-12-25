@@ -3,7 +3,7 @@ name: Build & Release Windows app
 on:
   push:
     branches: [ main, master, 'windows-*' ]
-    paths: [ 'windows/**', 'tizen/src/**', 'tizen/app/**', 'tizen/style.css', '.github/workflows/windows.yml' ]
+    paths: [ 'windows/**', 'tizen/src/**', '.github/workflows/windows.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -41,11 +41,22 @@ jobs:
           choco install ffmpeg mkvtoolnix --no-progress -y | tail -3
           echo "C:\\Program Files\\MKVToolNix" >> "$GITHUB_PATH"
           pip install -q playwright pillow
+      - name: The real PotPlayer, only if its maker signed it
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\PotPlayerSetup64.exe"
+          Invoke-WebRequest 'https://t1.daumcdn.net/potplayer/PotPlayer/Version/Latest/PotPlayerSetup64.exe' -OutFile $f
+          $s = Get-AuthenticodeSignature $f
+          "$($s.Status): $($s.SignerCertificate.Subject)"
+          if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O="?Kakao') { throw 'Not signed by Kakao' }
+          Start-Process -Wait $f -ArgumentList '/S'
+          if (-not (Test-Path 'C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe')) { throw 'PotPlayer did not install' }
       - name: Install it and use it like a person would
         run: |
           powershell -Command "Start-Process -Wait -FilePath (Get-Item dist/*Setup*.exe).FullName -ArgumentList '/S'"
           APP="$(cygpath -u "$LOCALAPPDATA")/Programs/sam-online-tv/SAM Online TV.exe"
           ls -la "$(dirname "$APP")" "$(dirname "$APP")/resources/mpv"
+          export SETUP="$(cygpath -w "$PWD"/dist/*Setup*.exe)"
           PYTHONIOENCODING=utf-8 python test/e2e.py "$(cygpath -w "$RUNNER_TEMP")\\shots" "$(cygpath -w "$APP")"
       - uses: actions/upload-artifact@v4
         if: always()

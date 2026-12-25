@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 
-const OBSERVE = ['time-pos', 'duration', 'pause', 'paused-for-cache', 'seeking', 'track-list', 'aid', 'sid', 'volume', 'mute'];
+const OBSERVE = ['time-pos', 'duration', 'pause', 'paused-for-cache', 'cache-buffering-state', 'seeking', 'track-list', 'chapter-list', 'demuxer-cache-time', 'speed', 'sub-delay', 'audio-delay', 'ab-loop-a', 'ab-loop-b'];
 const win = process.platform === 'win32';
 
 class Mpv {
@@ -27,7 +27,7 @@ class Mpv {
       '--no-terminal', '--load-scripts=no', '--ytdl=no', '--osc=no', '--osd-level=0', '--osd-bar=no',
       '--input-default-bindings=no', '--input-vo-keyboard=no', '--cursor-autohide=no', '--keep-open=no',
       '--hwdec=auto-safe', '--sub-auto=no', '--sid=no', '--volume-max=130',
-      '--sub-font-size=44', '--sub-border-size=2.5',
+      '--sub-font=Segoe UI Semibold', '--sub-border-size=2.2', '--sub-shadow-offset=1', '--hr-seek=yes',
       '--cache=yes', '--demuxer-max-bytes=256MiB', '--demuxer-max-back-bytes=96MiB', '--demuxer-readahead-secs=60', '--network-timeout=20',
       ...(process.env.SAM_MPV_ARGS ? process.env.SAM_MPV_ARGS.split(' ') : [])];
     const p = this.proc = spawn(this.exe, args, { stdio: 'ignore', windowsHide: true });
@@ -83,7 +83,7 @@ class Mpv {
     this.waiting.clear();
     if (!this.quitting) this.emit({ event: 'gone', reason: why });
   }
-  quit() { this.quitting = true; if (this.proc) { const p = this.proc; if (this.sock) this.sock.destroy(); p.kill(); } }
+  quit() { this.quitting = true; if (this.proc) { const p = this.proc; if (this.sock) this.sock.destroy(); p.kill('SIGKILL'); } } // nothing to save in there, so don't wait for it
 }
 
 /** The mpv that came with the app, else the system's (development). */

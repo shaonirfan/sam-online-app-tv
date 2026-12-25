@@ -2,6 +2,7 @@
 """
 Drives the real app (Electron + mpv) with a mouse and keyboard against fake servers.
   python3 test/e2e.py OUT_DIR [path of the app's .exe]      (without a path: electron from node_modules)
+SETUP=path of the installer also tests updating; a PotPlayer on the computer is used for real.
 Needs: pip install playwright pillow, ffmpeg, mkvtoolnix. On Linux run it under xvfb-run.
 """
 import atexit, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
@@ -60,89 +61,128 @@ clip = TMP / "clip.mp4"; ff("-f", "lavfi", "-i", "color=c=green:s=640x360:r=24:d
 for e in range(1, 4): (S / f"Some.Show.S01E0{e}.mp4").write_bytes(clip.read_bytes())
 cats = [{"id": "english", "name": "English Movies", "url": base + "/Movies/"}, {"id": "series", "name": "TV Series", "url": base + "/TV/", "isSeries": True}]
 
-env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats}), SAM_DATA=str(TMP / "data"))
+releases = {"json": []}
+class U(http.server.SimpleHTTPRequestHandler):  # stands in for GitHub
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/setup.exe": b = Path(os.environ["SETUP"]).read_bytes()
+        else: b = json.dumps(releases["json"]).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), U); threading.Thread(target=hub.serve_forever, daemon=True).start()
+HUB = f"http://127.0.0.1:{hub.server_port}"
+
+env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats}), SAM_DATA=str(TMP / "data"), SAM_UPDATE_API=HUB + "/releases")
 if not WIN or os.environ.get("CI"): env["SAM_MPV_ARGS"] = "--ao=null" + ("" if WIN else " --vo=x11")
 if not WIN:  # a window manager and see-through windows for the virtual screen
     for c in (["openbox"], ["picom", "--backend", "xrender"]):
         if shutil.which(c[0]): subprocess.Popen(c, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
-POT = None
-if WIN and os.environ.get("CI"):
-    POT = Path(os.environ["LOCALAPPDATA"]) / "Programs/DAUM/PotPlayer/PotPlayerMini64.exe"; POT.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["gcc", str(HERE / "fakepot.c"), "-o", str(POT), "-mwindows"], check=True)
+POT = WIN and Path(r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe").exists()
 proc = subprocess.Popen(APP + ["--remote-debugging-port=9333"], env=env)
 def grab(name):
     im = ImageGrab.grab(); im.save(OUT / f"{name}.png"); return im.convert("RGB")
+def tasks(): return subprocess.run(["tasklist"] if WIN else ["ps", "-A"], capture_output=True, text=True).stdout
 try:
     with sync_playwright() as pw:
         for _ in range(60):
             try: br = pw.chromium.connect_over_cdp("http://127.0.0.1:9333"); break
             except Exception: time.sleep(1)
         page = br.contexts[0].pages[0]; errors = []; page.on("pageerror", lambda e: (errors.append(str(e)), print("page error:", (e.stack or str(e))[:900], flush=True)))
-        wait = lambda js, ms=20000: page.wait_for_function(js, timeout=ms)
-        text = lambda sel: page.evaluate("s=>[...document.querySelectorAll(s)].filter(e=>e.offsetParent).map(e=>e.textContent.trim()).join('|')", sel)
-        key = lambda *ks: [(page.keyboard.press(k), page.wait_for_timeout(200)) for k in ks]
-        def mid(sel, i=0): b = page.locator(sel + " >> visible=true").nth(i).bounding_box(); return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
-        def click(sel, i=0): x, y = mid(sel, i); page.mouse.move(x, y); page.wait_for_timeout(120); page.mouse.click(x, y)
-        def prop(name): return page.evaluate("n=>sam.mpv('get_property',n)", name)
+        page.set_default_timeout(15000)
+        def wait(js, ms=20000):  # the page's security policy rules out wait_for_function
+            t = time.time()
+            while not page.evaluate("()=>{try{return !!(" + js + ")}catch(e){return false}}"):
+                if time.time() - t > ms / 1000: raise TimeoutError(js)
+                page.wait_for_timeout(120)
+        nap = page.wait_for_timeout
+        text = lambda sel: page.evaluate("s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length).map(e=>e.innerText.trim()).join('|')", sel)
+        key = lambda *ks: [(page.keyboard.press(k), nap(200)) for k in ks]
+        def loc(sel, i=0): return page.locator(sel + " >> visible=true").nth(i)
+        def click(sel, i=0, **k): loc(sel, i).click(**k); nap(250)
+        def prop(name): return page.evaluate("n=>sam.mpv('get_property',n).catch(()=>null)", name)
+        def nav(label): click(f'.nav:has-text("{label}")')
         def colour():  # what's really on the screen in the middle of the window
-            b = page.evaluate("[screenX,screenY,outerWidth,outerHeight,devicePixelRatio,document.documentElement.clientWidth]"); im = ImageGrab.grab().convert("RGB")
-            k = im.width / page.evaluate("screen.width") ; return im.getpixel((int(min(im.width - 1, (b[0] + b[2] * .5) * k)), int(min(im.height - 1, (b[1] + b[3] * .42) * k))))
-        page.on("console", lambda m: print("console:", m.text) if m.type in ("error", "warning") else None)
+            b = page.evaluate("[screenX,screenY,outerWidth,outerHeight]"); im = ImageGrab.grab().convert("RGB"); k = im.width / page.evaluate("screen.width")
+            return im.getpixel((int(min(im.width - 1, (b[0] + b[2] * .5) * k)), int(min(im.height - 1, (b[1] + b[3] * .42) * k))))
+        def find(q): page.keyboard.press("Control+f"); nap(100); page.keyboard.press("Control+a"); page.keyboard.type(q, delay=30); nap(900)
+        def play_title(q): find(q); click(".card"); wait("document.querySelector('.actions .primary')"); nap(500); click(".actions .primary")
         try: wait("document.querySelectorAll('.home .card').length>8")
-        except Exception: grab("00-stuck"); print(page.evaluate("u=>fetch(u).then(r=>r.text()).catch(String)", base+'/Movies/')[:400]); print(page.evaluate("document.body.innerText.slice(0,500)"), page.evaluate("document.querySelectorAll('.home .card').length"), errors); raise
-        page.wait_for_timeout(1800); grab("01-home")
-        check("page fills the window", page.evaluate("Math.min(innerWidth/1920,innerHeight/1080)") > 0.98, page.evaluate("[innerWidth,innerHeight]"))
-        # mouse: hover, arrows, wheel, menu
-        page.mouse.move(900, 300)
-        page.mouse.wheel(0, 500); page.wait_for_timeout(500); check("wheel scrolls the page", page.evaluate("/, ?-[1-9]/.test(document.querySelector('.home .content').style.transform)"), page.evaluate("document.querySelector('.home .content').style.transform"))
-        x, y = mid(".home .posters:not([style*=none]) .card", 2); page.mouse.move(x, y, steps=3); page.wait_for_timeout(300)
-        check("hover focuses a poster", page.evaluate("document.querySelectorAll('.focus').length") == 1 and page.evaluate("document.querySelector('.card.focus')!=null"), text(".focus")); grab("02-hover")
-        click(".arrow.r"); page.wait_for_timeout(500); check("arrow moves the row", page.evaluate("[...document.querySelectorAll('.home .track')].some(t=>/3d\\(-[1-9]/.test(t.style.transform))"), "")
-        click(".ritem", 2); page.wait_for_timeout(600); check("menu by mouse", "Categories" in text(".pagetitle"), text(".pagetitle"))
-        click(".ritem", 4); page.wait_for_timeout(500); grab("03-settings"); check("settings for a PC", "Video player: Built-in" in text(".stitle"), text(".stitle"))
-        # search with the real keyboard
-        click(".ritem", 0); page.wait_for_timeout(400); page.keyboard.type("hevc film", delay=40); wait("document.querySelectorAll('.results .card').length===1", 60000); page.wait_for_timeout(700); grab("04-search")
-        click(".results .card"); wait("document.querySelector('.dhead .btn')"); page.wait_for_timeout(700); grab("05-title")
-        click(".dhead .btn"); page.mouse.move(400, 300)
-        wait("document.documentElement.classList.contains('playing')"); page.wait_for_timeout(4000); c = colour(); grab("06-player")
+        except Exception: grab("00-stuck"); print(text("body")[:600], errors); raise
+        nap(1500); grab("01-home")
+        check("servers shown as answering", page.evaluate("document.querySelectorAll('.dot.ok').length") == 1, text(".servers"))
+        x = loc(".strip .card", 2).bounding_box(); page.mouse.move(x["x"] + 40, x["y"] + 60); nap(200); grab("02-hover")
+        click('.shelf .ib[title="More"]'); nap(700); check("arrow moves the row", page.evaluate("[...document.querySelectorAll('.strip')].some(s=>s.scrollLeft>50)"))
+        wait("/titles$/.test(document.querySelector('.status').innerText.split('\\n').join(' ').trim())||/43 titles/.test(document.querySelector('.status').innerText)", 60000)
+        nav("English Movies"); nap(700); grab("03-library"); check("whole category", "42 titles" in text(".count"), text(".count"))
+        page.keyboard.press("Tab"); click(".filter"); page.keyboard.type("title 1"); nap(300); check("filter", "10 of 42" in text(".count"), text(".count"))
+        page.keyboard.press("Control+a"); page.keyboard.press("Backspace"); nap(200)
+        click(".pick", 3 if page.locator(".sticky .pick >> visible=true").count() > 3 else 2); grab("04-sort"); click('.mi:has-text("Name, A to Z")'); nap(300); check("sort by name", text(".card .name").split("|")[0].startswith("Hevc"), text(".card .name")[:80])
+        click('.ib[title="List"]'); nap(500); grab("05-list"); check("table view", "Hevc Film" in text(".tr").split("|")[0] and "Quality" in text(".th"), text(".tr")[:100]); click('.ib[title="Posters"]'); nap(300)
+        loc(".card").click(button="right"); nap(200); grab("06-menu"); check("right-click menu", "Copy link" in text(".mi") and "Add to my list" in text(".mi"), text(".mi")); click('.mi:has-text("Add to my list")'); nav("My list"); check("my list", "Hevc Film" in text(".card .name"), text(".card"))
+        nav("Settings"); nap(400); grab("07-settings"); check("settings", "Video player" in text(".line b") and "SAM Online TV 1." in text(".line b"), text(".line b"))
+        click('.btn:has-text("Check for updates")'); nap(1200); check("no newer version", "newest version" in text(".line p"), text(".line p"))
+        find("hevc film"); check("search", "1" in text(".seg button").split("|")[0] and text(".card .name").startswith("Hevc Film"), text(".seg button")); grab("08-search")
+        click(".card"); wait("document.querySelector('.actions .primary')"); nap(900); grab("09-title"); click(".actions .primary"); page.mouse.move(400, 300)
+        wait("document.documentElement.classList.contains('playing')"); nap(3500); page.mouse.move(420, 320); nap(600); c = colour(); grab("10-player")
         check("HEVC picture is visible through the page", c[0] > 150 and c[1] < 90 and c[2] < 90, c)
-        t = prop("time-pos"); page.wait_for_timeout(1500); check("it plays", prop("time-pos") > t + 1, t); check("codecs", prop("track-list/0/codec") == "hevc", prop("track-list/0/codec"))
+        t = prop("time-pos"); nap(1500); check("it plays", prop("time-pos") > t + 1, t)
         check("the file's own subtitles are on", bool(prop("sid")) and "Line" in (prop("sub-text") or ""), (prop("sid"), prop("sub-text")))
-        key("a"); page.wait_for_timeout(400); grab("07-audio"); check("audio list", "Hindi" in text(".opt") and "English" in text(".opt") and "DTS" in text(".opt"), text(".opt")); click(".opt", 1); page.wait_for_timeout(600); check("audio switched", prop("aid") == 2, prop("aid"))
-        b = page.locator(".pbar").bounding_box(); page.mouse.move(b["x"] + 50, b["y"] + 20); page.mouse.click(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2); page.wait_for_timeout(1800); t = prop("time-pos"); check("click on the bar jumps", 297 < t < 310, t)
-        page.mouse.move(600, 420); page.mouse.click(600, 420); page.wait_for_timeout(700); check("click pauses", prop("pause") is True); key("Space"); page.wait_for_timeout(300); check("space plays", prop("pause") is False)
-        page.mouse.wheel(0, 100); page.wait_for_timeout(300); check("wheel is the volume", prop("volume") == 95, prop("volume")); page.wait_for_timeout(6200)
-        check("buttons and pointer hide", page.evaluate("document.documentElement.classList.contains('idle')")); grab("08-hidden")
-        key("f"); page.wait_for_timeout(1500); check("full screen", page.evaluate("sam.window('isFullscreen')")); check("video still shows", colour()[0] > 150, colour()); grab("09-fullscreen"); key("Escape"); page.wait_for_timeout(1200); check("Esc leaves full screen first", not page.evaluate("sam.window('isFullscreen')") and page.evaluate("document.documentElement.classList.contains('playing')"))
-        key("Backspace"); page.wait_for_timeout(900); check("back on the title page with Resume", "Resume" in text(".dhead .btn") and not page.evaluate("document.documentElement.classList.contains('playing')"), text(".dhead .btn")); grab("10-resume")
+        key("a"); nap(300); grab("11-audio"); check("audio panel", "Hindi" in text(".side .opt") and "English" in text(".side .opt") and "DTS" in text(".side .opt"), text(".side")); click(".side .opt", 1); nap(600); check("audio switched", prop("aid") == 2, prop("aid"))
+        click(".side .check input"); nap(500); check("even loudness", "dynaudnorm" in json.dumps(prop("af")), prop("af")); click(".side .check input"); nap(200)
+        key("c"); nap(300); grab("12-subtitles"); page.locator('.side button[title="Later"]').click(); nap(300); check("subtitle timing", abs(prop("sub-delay") - .1) < .01, prop("sub-delay")); key("Escape")
+        click('.pctl .ib[title="Picture"]'); nap(300); click('.side .seg button:has-text("4:3")'); nap(300); check("picture shape", abs(prop("video-params/aspect") - 4 / 3) < .02, prop("video-params/aspect")); grab("13-picture"); click('.side .btn:has-text("Reset")'); key("Escape")
+        b = loc(".seek").bounding_box(); page.mouse.move(b["x"] + b["width"] / 2 - 30, b["y"] + 8); nap(200); grab("14-timeline"); page.mouse.move(b["x"] + b["width"] / 2, b["y"] + 8); page.mouse.down(); page.mouse.up(); nap(1500); t = prop("time-pos"); check("click on the timeline jumps", 297 < t < 310, t)
+        key("ArrowRight"); nap(700); check("arrow key jumps 10 s", prop("time-pos") > t + 9, prop("time-pos")); key("]"); nap(200); check("speed", abs(prop("speed") - 1.1) < .001, prop("speed")); key("\\")
+        page.mouse.click(600, 330); nap(700); check("click pauses", prop("pause") is True); key("Space"); nap(300); check("space plays", prop("pause") is False)
+        page.mouse.wheel(0, 100); nap(300); check("wheel is the volume", prop("volume") == 95, prop("volume"))
+        key("i"); nap(1500); grab("15-info"); check("playback information", "hevc" in text(".stats").lower(), text(".stats")); key("i")
+        key("s"); wait("/saved/.test(document.querySelector('#notice').innerText)", 15000); check("picture saved", True)
+        page.mouse.click(500, 300, button="right"); nap(300); grab("16-player-menu"); check("player menu", "Repeat a section" in text(".mi"), text(".mi")); key("Escape")
+        page.mouse.move(520, 310); nap(4500); check("controls and pointer hide", page.evaluate("document.querySelector('.player').classList.contains('idle')")); grab("17-hidden")
+        key("f"); nap(1500); check("full screen", page.evaluate("sam.window('isFullscreen')")); check("video still shows", colour()[0] > 150, colour()); page.mouse.move(530, 330); nap(400); grab("18-fullscreen"); key("Escape"); nap(1200); check("Esc leaves full screen first", not page.evaluate("sam.window('isFullscreen')") and page.evaluate("document.documentElement.classList.contains('playing')"))
+        key("Escape"); nap(700); check("back on the title page with Resume", "Resume" in text(".actions .primary") and not page.evaluate("document.documentElement.classList.contains('playing')"), text(".actions")); grab("19-resume")
+        click(".actions .primary"); nap(2500); check("resumes there", prop("time-pos") > 300, prop("time-pos")); key("Backspace"); nap(400)
+        nav("Home"); nap(400); check("continue watching", "Hevc Film" in text(".cont .name"), text(".cont")); grab("20-continue"); nav("History"); nap(300); check("history", "Hevc Film" in text(".hist .tr"), text(".hist"))
         # an MKV without an index
-        click(".dhead .btn"); page.wait_for_timeout(2500); check("resumes there", prop("time-pos") > 300, prop("time-pos")); key("Backspace"); page.wait_for_timeout(500); key("Backspace"); page.wait_for_timeout(600)
-        page.keyboard.press("Control+f"); page.wait_for_timeout(300); page.evaluate("0"); [page.keyboard.press("Backspace") for _ in range(12)]; page.keyboard.type("noindex", delay=40); page.wait_for_timeout(1200); click(".results .card"); wait("document.querySelector('.dhead .btn')"); page.wait_for_timeout(500); click(".dhead .btn"); page.wait_for_timeout(3500)
-        t0 = time.time(); page.mouse.move(500, 400); page.wait_for_timeout(200); b = page.locator(".pbar").bounding_box(); page.mouse.click(b["x"] + b["width"] * .8, b["y"] + b["height"] / 2)
-        page.wait_for_timeout(500); at = 0
+        play_title("noindex"); nap(3500); t0 = time.time(); page.mouse.move(500, 400); nap(200); b = loc(".seek").bounding_box(); page.mouse.click(b["x"] + b["width"] * .8, b["y"] + 8); nap(500); at = 0
         while time.time() - t0 < 45:
             at = prop("time-pos") or 0
             if at > 470 and not prop("seeking"): break
-            page.wait_for_timeout(250)
-        check(f"jump without an index ({time.time()-t0:.1f} s)", 470 < at < 500, at); page.wait_for_timeout(1500); check("and it goes on", (prop("time-pos") or 0) > at + .8 and not text(".pfail.show"), (prop("time-pos"), text(".pfail"))); grab("11-noindex")
-        key("Backspace"); page.wait_for_timeout(500)
-        # series: the next episode follows
-        page.evaluate("0"); key("Escape"); page.wait_for_timeout(400); click(".ritem", 2); page.wait_for_timeout(400); click(".tile", 1); page.wait_for_timeout(900); click(".card"); wait("document.querySelectorAll('.erow').length>0"); page.mouse.wheel(0, 300); page.wait_for_timeout(600); grab("12-episodes"); click(".erow", 0)
-        wait("document.querySelector('.upnext.show')", 30000); page.wait_for_timeout(300); grab("13-next"); click(".upnext .btn"); page.wait_for_timeout(2500); check("next episode", "E02" in (prop("path") or ""), prop("path")); key("Backspace"); page.wait_for_timeout(600)
-        if POT:  # a stand-in that answers like PotPlayer
-            click(".ritem", 4) if text(".ritem") else [key("Escape"), key("Escape"), click(".ritem", 4)]; page.wait_for_timeout(700)
-            check("PotPlayer is found", "PotPlayer opens" in text(".ssub"), text(".ssub")); click(".setting", 3); page.wait_for_timeout(500); check("PotPlayer chosen", "Video player: PotPlayer" in text(".stitle"), text(".stitle"))
-            page.keyboard.press("Control+f"); page.wait_for_timeout(300); [page.keyboard.press("Backspace") for _ in range(12)]; page.keyboard.type("noindex", delay=40); page.wait_for_timeout(1200); click(".results .card"); wait("document.querySelector('.dhead .btn')"); page.wait_for_timeout(500); click(".dhead .btn"); page.wait_for_timeout(1500)
-            check("message while PotPlayer plays", "Playing in PotPlayer" in text(".modal"), text(".modal")); grab("14-potplayer"); wait("!document.querySelector('.modal')", 40000); page.wait_for_timeout(600)
-            a = (POT.parent / "args.txt").read_text(); print("PotPlayer got:", a); check("address and place handed over", re.search(r'"http://127[^"]+Noindex[^"]+\.mkv" /new /seek=00:0[78]:', a) is not None, a)
-            check("its place came back", "7:00 left" in text(".leftover"), text(".leftover"))
+            nap(250)
+        check(f"jump without an index ({time.time()-t0:.1f} s)", 470 < at < 500, at); nap(1500); check("and it goes on", (prop("time-pos") or 0) > at + .8 and not text(".perr"), (prop("time-pos"), text(".perr"))); key("Backspace"); nap(400)
+        # a broken file is explained
+        play_title("sample title 05"); wait("!document.querySelector('.perr')||!document.querySelector('.perr').hidden", 20000); nap(300); grab("21-error"); check("broken file explained", "didn't play" in text(".perr") and "Try again" in text(".perr"), text(".perr")); key("Escape"); nap(400)
+        # series: playlist, next episode, watched
+        find("some show"); click(".card"); wait("document.querySelectorAll('.file').length===3"); nap(400); grab("22-series"); click(".file", 0); nap(1500); key("l"); nap(300); grab("23-playlist"); check("playlist", text(".side .opt").count("E0") == 3, text(".side")); key("l")
+        wait("!document.querySelector('.upnext').hidden", 30000); nap(300); grab("24-next"); click(".upnext .primary"); nap(2500); check("next episode", "E02" in (prop("path") or ""), prop("path")); key("Escape"); nap(600); check("first one is marked as watched", page.evaluate("document.querySelector('.file').classList.contains('done')"))
+        if POT:
+            print("PotPlayer", flush=True)
+            def positions(): return page.evaluate("Object.values(JSON.parse(localStorage.getItem('progress')||'{}')).map(p=>[p.url.split('/').pop(),p.pos,p.dur])")
+            find("noindex"); click(".card"); wait("document.querySelector('.actions .primary')"); nap(500); check("PotPlayer button", "Open in PotPlayer" in text(".actions"), text(".actions")); click('.btn:has-text("Open in PotPlayer")'); nap(16000)
+            grab("25-potplayer"); p = [x for x in positions() if "Noindex" in x[0]][0]; check("real PotPlayer plays it from the saved place, and the place comes back", p[1] > 484000 and p[2] > 590000, p); check("status bar says so", "Playing in PotPlayer" in text(".status"), text(".status"))
+            subprocess.run(["taskkill", "/IM", "PotPlayerMini64.exe", "/F"], capture_output=True); nap(1500); check("closing is noticed", "PotPlayer" not in text(".status"), text(".status"))
+            find("some show"); click(".card"); wait("document.querySelectorAll('.file').length===3"); nap(300); loc(".file", 0).click(button="right"); nap(200); click('.mi:has-text("Open in PotPlayer")'); nap(20000)
+            grab("26-potplayer-series"); p = [x for x in positions() if "E02" in x[0] or "E03" in x[0]]; check("episodes follow each other in PotPlayer", any("E02" in x[0] and x[1] >= 5000 for x in p), positions())
+            subprocess.run(["taskkill", "/IM", "PotPlayerMini64.exe", "/F"], capture_output=True); nap(1500)
+        # the light theme
+        nav("Settings"); page.evaluate("sam.window('theme','light')"); nap(700); nav("English Movies"); nap(700); grab("27-light"); page.evaluate("sam.window('theme','dark')"); nap(300)
+        page.keyboard.press("F1"); nap(300); grab("28-shortcuts"); check("shortcut list", "Playback information" in text("dialog"), text("dialog")[:80]); key("Escape")
         check("no script errors", not errors, errors[:3])
-        if WIN and os.environ.get("CI"): subprocess.run(["taskkill", "/IM", "mpv.exe", "/F"], capture_output=True); page.wait_for_timeout(500); page.evaluate("sam.mpv('loadfile','%s/TV/Some%%20Show%%20%%282020%%29/Season%%201/Some.Show.S01E02.mp4','replace')" % base); page.wait_for_timeout(4000); check("mpv comes back after a crash", (prop("time-pos") or 0) > .5)
-        try: page.evaluate("sam.window('quit')")
-        except Exception: pass  # the window is gone before it can answer
-        proc.wait(15); time.sleep(1)
-        left = subprocess.run(["tasklist"] if WIN else ["ps", "-A"], capture_output=True, text=True).stdout
-        check("closes completely", not [l for l in left.splitlines() if "mpv" in l and "defunct" not in l], left)
+        if WIN and os.environ.get("CI"): subprocess.run(["taskkill", "/IM", "mpv.exe", "/F"], capture_output=True); nap(500); play_title("hevc film"); nap(5000); check("mpv comes back after a crash", (prop("time-pos") or 0) > .5); key("Escape"); nap(300)
+        if WIN and os.environ.get("SETUP"):
+            import hashlib
+            exe = Path(APP[0]); os.utime(exe, (1e9, 1e9)); sha = hashlib.sha256(Path(os.environ["SETUP"]).read_bytes()).hexdigest()
+            releases["json"] = [{"tag_name": "windows-v9.9.9-1", "draft": False, "html_url": "x", "assets": [{"name": "SAM-Online-TV-Windows-Setup-v9.9.9.exe", "digest": "sha256:" + sha, "browser_download_url": HUB + "/setup.exe"}]}]
+            nav("Settings"); click('.btn:has-text("Check for updates")'); nap(1500); grab("29-update"); check("update is offered", "9.9.9" in text(".status") and "ready to install" in text(".line p"), text(".status"))
+            click('.btn:has-text("Install")'); proc.wait(90); print("the app closed for the update", flush=True); ok = False
+            for _ in range(60):
+                time.sleep(2)
+                if exe.exists() and exe.stat().st_mtime > 1.1e9 and exe.name in tasks(): ok = True; break
+            time.sleep(6); grab("30-updated"); check("updated, and started again by itself", ok and exe.name in tasks(), tasks()[-1500:])
+            subprocess.run(["taskkill", "/IM", exe.name], capture_output=True); time.sleep(3); subprocess.run(["taskkill", "/IM", exe.name, "/F"], capture_output=True); time.sleep(2)
+        else:
+            try: page.evaluate("sam.window('quit')")
+            except Exception: pass  # the window is gone before it can answer
+            proc.wait(15); time.sleep(1); left = tasks(); check("closes completely", not [l for l in left.splitlines() if "mpv" in l and "defunct" not in l])
 finally:
     if proc.poll() is None: proc.kill()
 print(f"\n{len(fails)} failed: {fails}" if fails else "\nAll checks passed"); sys.exit(1 if fails else 0)

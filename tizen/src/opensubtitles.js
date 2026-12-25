@@ -26,7 +26,7 @@ async function api(method, path, body, auth) {
   if (auth && token) headers.Authorization = 'Bearer ' + token;
   let r;
   try { r = await request(config.base + path, { method, headers, body: body && JSON.stringify(body), timeout: 20000 }); } catch (e) {
-    throw new SubtitleError("Can't reach OpenSubtitles. Is this TV connected to the internet?");
+    throw new SubtitleError("Can't reach OpenSubtitles. Is this device connected to the internet?");
   }
   let json = {};
   try { json = JSON.parse(r.data); } catch (e) { /* error pages aren't JSON */ }

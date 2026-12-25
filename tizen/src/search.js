@@ -8,7 +8,7 @@ import { getPoster, idbGet, idbSet } from './store.js';
 
 const GROUP = /(★|\s[—–-]\s|^\(?\d{4}\)?(\s|$|-)|^\(?\d{4}\s*[—–-]\s*\d{4}\)?|^[a-z0-9#]\s*[—–-]\s*[a-z0-9]$|^[a-z0-9#]$|^(tv\s+)?(movies|series|collection|dubbed|1080p|720p|4k|hindi|english|bangla|korean|anime|cartoon)\b)/i;
 const DAY = 864e5;
-const sources = () => origins.map((c) => c.id).join() + '#2'; // the number changes when titles are cleaned differently
+const sources = () => origins.map((c) => c.id).join() + '#3'; // the number changes when titles are cleaned differently
 
 let entries = [], loading = null, building = null;
 export const state = { ready: false, building: false, count: 0, builtAt: 0 };
@@ -16,8 +16,8 @@ let listener = () => {};
 export const onState = (fn) => { listener = fn; };
 const notify = (patch) => { Object.assign(state, patch); listener(state); };
 
-function entry(title, url, cat, isVideo) {
-  return { title, url, cat: cat.name, isSeries: !!cat.isSeries, isVideo, key: normalize(title), t: normalize(displayTitle(title)) };
+function entry(title, url, cat, isVideo, d) {
+  return { title, url, d: d || 0, cat: cat.name, isSeries: !!cat.isSeries, isVideo, key: normalize(title), t: normalize(displayTitle(title)) };
 }
 
 /** Saved with every field pre-computed, so loading ~30k titles is a plain read. */
@@ -56,8 +56,8 @@ export function rebuild() {
           const n = decode(e.name);
           const group = cat.circle ? cat.years && depth === 0 : (GROUP.test(n) || n.length <= 2) && depth < 2;
           if (group) children.push(e.url);
-          else fresh.push(entry(e.name, e.url, cat, false));
-        } else if (e.type === 'video') fresh.push(entry(e.name, e.url, cat, true));
+          else fresh.push(entry(e.name, e.url, cat, false, e.date));
+        } else if (e.type === 'video') fresh.push(entry(e.name, e.url, cat, true, e.date));
       }
       if (!had) notify({ count: fresh.length });
       await Promise.all(children.map((c) => crawl(cat, c, depth + 1)));
@@ -77,6 +77,9 @@ export function rebuild() {
   building = run().then(end, end);
   return building;
 }
+
+/** All indexed entries of the given sources (by name): [{title, url, d, isVideo, isSeries, t}] */
+export const entriesOf = (names) => entries.filter((e) => names.indexOf(e.cat) >= 0);
 
 export function search(query, limit) {
   const q = normalize(query);
