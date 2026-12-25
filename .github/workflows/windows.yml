@@ -1,5 +1,5 @@
 name: PotPlayer check
-on: { push: { branches: [ windows-pot ] } }
+on: { push: { branches: [ windows-pot2 ] } }
 jobs:
   t:
     runs-on: windows-latest
