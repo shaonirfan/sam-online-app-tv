@@ -12,3 +12,4 @@ captures/
 .test-reports/
 !app/debug.keystore
 tools/.mock_video.bin
+__pycache__/
