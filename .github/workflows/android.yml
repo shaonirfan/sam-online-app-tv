@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, master ]
     # The Samsung and Windows apps, docs and test tools don't change the APK.
-    paths-ignore: [ 'tizen/**', 'windows/**', 'tools/**', '**.md', '.github/workflows/**' ]
+    paths-ignore: [ 'docs/**', 'tizen/**', 'windows/**', 'tools/**', '**.md', '.github/workflows/**' ]
   pull_request:
   workflow_dispatch:
 

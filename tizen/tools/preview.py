@@ -73,7 +73,8 @@ threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).
 mock = subprocess.Popen([sys.executable, HERE / "../../tools/mock_opensubtitles.py", str(OS)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 base = f"http://127.0.0.1:{PORT}"
-PREVIEW = {"categories": [
+sys.path.insert(0, str(HERE)); import fake_ntfy; NTFY, topics = fake_ntfy.serve(); hub = f"http://127.0.0.1:{NTFY}"
+PREVIEW = {"phone": {"server": hub, "page": hub + "/"}, "categories": [
     {"id": "english", "name": "English Movies", "url": base + "/DHAKA-FLIX-7/English%20Movies/"},
     {"id": "series", "name": "TV & Web Series", "url": base + "/DHAKA-FLIX-12/TV-WEB-Series/", "isSeries": True},
     {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True},
@@ -179,6 +180,34 @@ try:
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); check("subtitles inside the MKV on by themselves", "Inside line" in text(".subs"), text(".subs"))
         page.evaluate("document.querySelector('video').currentTime=802"); page.wait_for_timeout(1500); check("right line after a jump", "Inside line 201" in text(".subs"), text(".subs"))
         key("cc"); page.wait_for_timeout(300); check("inside tracks in the menu", "Japanese · ASS|English · SRT" in text(".opt"), text(".opt")); shot("27-inside"); key("up", "ok"); page.wait_for_timeout(1500); check("switching to the other track", "Inside line" in text(".subs"), text(".subs"))
+        # Subtitles sent from a phone: pair once, then every file shows up by itself.
+        key("cc"); page.wait_for_timeout(300); n = page.evaluate("[...document.querySelectorAll('.opt')].map(e=>e.textContent).indexOf('From phone…')")
+        while "From phone" not in focus(): key("down")
+        check("From phone in the menu", n > 0, text(".opt")); check("nothing is contacted before pairing", not topics, topics); key("ok"); page.wait_for_timeout(900); shot("33-pair"); check("TV is connected", "Ready" in text(".pstate"), text(".pstate"))
+        code = page.evaluate("JSON.parse(localStorage.getItem('phone')).code"); check("code shown", re.sub("[^a-z0-9]", "", text(".pcode").split(":")[1]) == code and len(code) == 12, text(".pcode"))
+        try:
+            import cv2; link = cv2.QRCodeDetector().detectAndDecode(cv2.imread(str(OUT / "33-pair.png")))[0]; check("the QR code can be read", link == f"{hub}/#{code}", link)
+        except ImportError: print("     (no OpenCV: QR code not read back)"); link = f"{hub}/#{code}"
+        ph = pw.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox"]).new_page(viewport={"width": 390, "height": 800}, device_scale_factor=2); ph.on("pageerror", lambda e: errors.append("phone: " + str(e)))
+        ph.goto(link); say = lambda: ph.text_content("#state")
+        def until(f, ms=8000):
+            t = time.time()
+            while not f() and time.time() - t < ms / 1000: page.wait_for_timeout(100)
+            return f()
+        cues = lambda word: "".join(f"{i+1}\r\n{i//3600:02d}:{i//60%60:02d}:{i%60:02d},000 --> {i//3600:02d}:{i//60%60:02d}:{i%60:02d},990\r\n{word} {i}\r\n\r\n" for i in range(1200))
+        ph.set_input_files("#file", {"name": "bad.srt", "mimeType": "text/plain", "buffer": b"hello"}); check("phone refuses a file without lines", until(lambda: "no subtitle lines" in say()), say())
+        ph.set_input_files("#file", {"name": "আমার মুভি.srt", "mimeType": "text/plain", "buffer": cues("আমি বাংলায় গান গাই, শ্রী ক্ষ্ম").encode()}); ph.wait_for_selector("#go:visible"); ph.screenshot(path=str(OUT / "34-phone.png")); ph.click("#go")
+        check("Bangla file appears on the TV", until(lambda: "আমি বাংলায় গান গাই" in text(".subs")), text(".subs")); check("the pairing box closes by itself", text(".modal") == "", text(".modal")); check("phone hears back", until(lambda: "Showing on the TV: Embedded Movie" in say()), say()); shot("35-bangla"); ph.screenshot(path=str(OUT / "36-phone-done.png"))
+        check("Bangla letters come from the app", page.evaluate("[...document.fonts].some(f=>f.family.includes('SAM Bangla')&&f.status==='loaded')"))
+        import io, zipfile; z = io.BytesIO(); zf = zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED); zf.writestr("readme.txt", "x"); zf.writestr("sub/First.srt", cues("First")); zf.writestr("sub/Second.srt", cues("Second")); zf.close()
+        ph.set_input_files("#file", {"name": "subs.zip", "mimeType": "application/zip", "buffer": z.getvalue()}); ph.wait_for_selector("#inzip:visible"); ph.select_option("#inzip", "1"); ph.wait_for_timeout(300); ph.click("#go"); check("another file, from a zip, replaces it", until(lambda: text(".subs").startswith("Second")), text(".subs"))
+        key("cc"); page.wait_for_timeout(300); check("listed by name", "From phone · Second.srt" in text(".opt.selected"), text(".opt")); 
+        while "Subtitle sync" not in focus(): key("down")
+        key("ok"); page.wait_for_timeout(300); key("up", "up", "up", "up", "up", "up", "down", "down", "down", "down", "down", "ok"); page.wait_for_timeout(300)
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); t = page.evaluate("document.querySelector('video').currentTime"); n = int((text(".subs").split() or ["", "-99"])[1]); check("kept for this film, with its timing", text(".subs").startswith("Second") and 1 <= t - n <= 3.2, (t, text(".subs")))
+        ph.close(); key("cc"); page.wait_for_timeout(300); key("up", "up", "up", "up", "up", "up", "up", "up"); key("down", "down", "down", "ok"); page.wait_for_timeout(1500); check("inside track again on request", "Inside line" in text(".subs"), text(".subs")); page.evaluate("indexedDB.deleteDatabase('x')")
+        page.evaluate("new Promise(r=>{const q=indexedDB.open('samonline');q.onsuccess=()=>{const t=q.result.transaction('kv','readwrite'),s=t.objectStore('kv');s.getAllKeys().onsuccess=e=>e.target.result.filter(k=>String(k).startsWith('phone|')).forEach(k=>s.delete(k));t.oncomplete=()=>{q.result.close();r()}}})")
         # Same film with the index hidden, like some real releases.
         d2 = bytearray(inner.read_bytes()); i = d2.find(bytes.fromhex("53ab841c53bb6b")); d2[i + 3] = 0x1D; inner.write_bytes(d2)
         while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")

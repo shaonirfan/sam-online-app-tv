@@ -408,6 +408,15 @@ export function messageDialog(title, message, buttons, onDismiss) {
   return m;
 }
 
+/** A dialog with anything in it. */
+export function panelDialog(title, body, buttons, onDismiss) {
+  const row = new Row({ key: 'b', cls: 'buttons', pad: 0 });
+  const m = openModal([h('h2', '', title), body, row.el], 'wide', (k) => row.handle(k), onDismiss);
+  row.set(buttons.map((b) => button(b.label, b.icon, () => { closeModal(m); if (b.ok) b.ok(); }, b.primary)));
+  row.focus();
+  return m;
+}
+
 /** Username / password form. OK on a field opens the Samsung keyboard. */
 export function formDialog(title, message, fields, actions) {
   const inputs = fields.map((f) => {

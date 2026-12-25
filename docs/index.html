@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Send subtitles to the TV</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --line: #d5d9de; --text: #15181c; --dim: #59616b; --go: #1f5fbf; --on: #fff; --bad: #b3261e; --good: #1d7a3e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #17191c; --card: #212428; --line: #383d44; --text: #eceef0; --dim: #a3abb5; --go: #8ab6ff; --on: #0d1a2e; --bad: #ff9d95; --good: #7fd49b; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 480px; margin: 0 auto; padding: 28px 20px 48px; }
+h1 { font-size: 24px; line-height: 1.25; margin: 0 0 4px; } p { margin: 0; } .dim { color: var(--dim); }
+button, .pick { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px; margin-top: 16px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 600 17px/1.2 system-ui, sans-serif; cursor: pointer; }
+.main { background: var(--go); color: var(--on); border-color: transparent; } button:disabled { opacity: .5; }
+.pick:focus-within, button:focus-visible, input:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.file { margin-top: 20px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow-wrap: anywhere; } .file b { display: block; } .file q { display: block; quotes: none; margin-top: 8px; padding-left: 12px; border-left: 3px solid var(--line); white-space: pre-line; }
+input[type=text], select { width: 100%; min-height: 52px; margin-top: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: 17px system-ui, sans-serif; } #code { letter-spacing: 1px; }
+#state { margin-top: 18px; min-height: 26px; } .bad { color: var(--bad); } .good { color: var(--good); font-weight: 600; }
+footer { margin-top: 40px; font-size: 14px; } footer button { min-height: 0; width: auto; display: inline; margin: 0; padding: 0; border: 0; background: none; color: var(--go); font: inherit; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Send subtitles to the TV</h1>
+  <form id="pair" hidden>
+    <p class="dim">On the TV, open Subtitles, then From phone, and type the code shown there.</p>
+    <input id="code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="xxxx-xxxx-xxxx" aria-label="Code from the TV">
+    <button class="main">Connect</button>
+  </form>
+  <div id="send" hidden>
+    <p class="dim">Play the movie on the TV first, then send its subtitle file.</p>
+    <label class="pick" id="pick"><input id="file" type="file"><span>Choose subtitle file</span></label>
+    <select id="inzip" aria-label="File in the zip" hidden></select>
+    <div class="file" id="show" hidden></div>
+    <button class="main" id="go" hidden>Send to the TV</button>
+  </div>
+  <p id="state" role="status"></p>
+  <footer class="dim" id="foot" hidden>Bookmark this page to use it again. Connected to <span id="which"></span>. <button type="button" id="other">Use another TV</button></footer>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  // Tests run the page from this computer with a stand-in for ntfy.sh.
+  var SERVER = location.hostname === '127.0.0.1' ? location.origin : 'https://ntfy.sh';
+  var code = '', chosen = null, zipped = [], es = null, waiting = 0;
+
+  function tidy(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function valid(s) { return /^[2-9a-hjkmnp-z]{12}$/.test(s); }
+  function say(text, cls) { $('state').textContent = text; $('state').className = cls || ''; }
+  function store(v) { try { if (v == null) localStorage.removeItem('tv'); else localStorage.setItem('tv', v); } catch (e) { /* private mode: the address keeps the code */ } }
+  function stored() { try { return localStorage.getItem('tv') || ''; } catch (e) { return ''; } }
+
+  function connect(c) {
+    code = c;
+    store(c);
+    if (location.hash !== '#' + c) history.replaceState(null, '', '#' + c);
+    $('pair').hidden = true; $('send').hidden = $('foot').hidden = false;
+    $('which').textContent = c.replace(/(.{4})(?=.)/g, '$1-');
+    say('');
+    if (es) es.close();
+    es = new EventSource(SERVER + '/sam-online-tv-' + c + '-tv/sse');
+    es.onmessage = function (e) {
+      var m, a;
+      try { m = JSON.parse(e.data); a = JSON.parse(m.message); } catch (x) { return; }
+      if (!waiting) return;
+      clearTimeout(waiting); waiting = 0;
+      if (a.ok) say('Showing on the TV: ' + a.text, 'good'); else say("The TV couldn't use it: " + a.text, 'bad');
+    };
+  }
+  function ask(text) { if (es) es.close(); $('pair').hidden = false; $('send').hidden = $('foot').hidden = true; say(text || '', text ? 'bad' : ''); }
+
+  // ---------------------------------------------------------------- reading the file
+  function decode(b) {
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    var s = new TextDecoder('utf-8').decode(b);
+    return s.indexOf('\uFFFD') >= 0 ? new TextDecoder('windows-1252').decode(b) : s;
+  }
+  function plain(s) { return s.replace(/\{[^}]*\}/g, '').replace(/<[^>]*>/g, '').replace(/\\[Nn]/g, '\n').trim(); }
+  function lines(text) {
+    text = text.replace(/\r\n?/g, '\n');
+    var out = [], m, re = /\d{1,2}:\d{2}[,.]\d{1,3}[ \t]*-->[^\n]*\n([\s\S]*?)(?=\n[ \t]*\n|$(?![\s\S]))/g;
+    if (/^\s*Dialogue:/m.test(text)) return text.split('\n').filter(function (l) { return /^Dialogue:/.test(l); }).map(function (l) { return plain(l.split(',').slice(9).join(',')); }).filter(Boolean);
+    while ((m = re.exec(text + '\n\n'))) { var t = plain(m[1]); if (t) out.push(t); }
+    return out;
+  }
+  /** Subtitle files inside a zip: [{name, read()}]. */
+  function unzip(b) {
+    var v = new DataView(b.buffer, b.byteOffset, b.byteLength), end = b.length - 22, out = [];
+    while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < 0) throw new Error('This zip file is damaged.');
+    for (var n = v.getUint16(end + 10, true), p = v.getUint32(end + 16, true); n--;) {
+      var how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true), raw = b.subarray(p + 46, p + 46 + nl), name = new TextDecoder().decode(raw);
+      p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+      if (!/\.(srt|vtt|ass|ssa)$/i.test(name) || /(^|\/)(__MACOSX|\._)/.test(name)) continue;
+      out.push((function (how, size, at, name) {
+        return { name: name.replace(/^.*\//, ''), read: function () {
+          var from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), part = b.slice(from, from + size);
+          if (how === 0) return Promise.resolve(part);
+          if (how !== 8 || !window.DecompressionStream) return Promise.reject(new Error("This phone can't open the zip. Unpack it first and choose the .srt."));
+          return new Response(new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(function (x) { return new Uint8Array(x); });
+        } };
+      })(how, size, at, name));
+    }
+    return out;
+  }
+  function clear() { chosen = null; $('show').hidden = $('go').hidden = true; }
+  function preview(name, bytes) {
+    var l = lines(decode(bytes)), box = $('show');
+    clear();
+    if (!l.length) { say(name + ' has no subtitle lines in it. Choose an .srt, .vtt or .ass file.', 'bad'); return; }
+    chosen = { name: name, bytes: bytes };
+    box.textContent = '';
+    var b = document.createElement('b'), d = document.createElement('span'), q = document.createElement('q');
+    b.textContent = name; d.className = 'dim'; d.textContent = l.length.toLocaleString('en') + ' lines'; q.textContent = l.slice(0, 2).join('\n');
+    box.appendChild(b); box.appendChild(d); box.appendChild(q);
+    box.hidden = $('go').hidden = false; $('go').disabled = false;
+    $('pick').querySelector('span').textContent = 'Choose another file';
+    say('');
+  }
+  function fromZip(i) { zipped[i].read().then(function (b) { preview(zipped[i].name, b); }).catch(function (e) { clear(); say(e.message, 'bad'); }); }
+
+  $('file').addEventListener('change', function () {
+    var f = this.files[0];
+    if (!f) return;
+    this.value = '';
+    clear(); $('inzip').hidden = true;
+    if (f.size > 20 * 1024 * 1024) { say('That file is too big to be a subtitle.', 'bad'); return; }
+    var r = new FileReader();
+    r.onerror = function () { say("The file couldn't be read.", 'bad'); };
+    r.onload = function () {
+      var b = new Uint8Array(r.result);
+      if (b[0] !== 0x50 || b[1] !== 0x4b) { if (b.length > 3e6) say('That file is too big to be a subtitle.', 'bad'); else preview(f.name, b); return; }
+      try { zipped = unzip(b); } catch (e) { say(e.message, 'bad'); return; }
+      if (!zipped.length) { say('There is no subtitle file in this zip.', 'bad'); return; }
+      var s = $('inzip');
+      s.textContent = '';
+      zipped.forEach(function (z, i) { var o = document.createElement('option'); o.value = i; o.textContent = z.name; s.appendChild(o); });
+      s.hidden = zipped.length < 2;
+      fromZip(0);
+    };
+    r.readAsArrayBuffer(f);
+  });
+  $('inzip').addEventListener('change', function () { fromZip(+this.value); });
+
+  // ---------------------------------------------------------------- sending
+  $('go').addEventListener('click', function () {
+    if (!chosen) return;
+    var go = this;
+    go.disabled = true;
+    clearTimeout(waiting);
+    say('Sending');
+    waiting = setTimeout(function () { waiting = 0; go.disabled = false; say("Sent, but the TV hasn't answered. Start the movie on the TV within 10 minutes and it will pick the file up.", ''); }, 20000);
+    fetch(SERVER + '/sam-online-tv-' + code + '?filename=' + encodeURIComponent(chosen.name), { method: 'PUT', body: new Blob([chosen.bytes]) }).then(function (r) {
+      go.disabled = false;
+      if (!r.ok) throw new Error(r.status === 429 ? 'Too many files were sent from this connection. Try again in a while.' : r.status === 403 ? 'ntfy.sh refuses this connection. Turn off any VPN, or switch between Wi-Fi and mobile data.' : 'ntfy.sh answered with error ' + r.status + '.');
+      if (waiting) say('Sent. Waiting for the TV');
+    }).catch(function (e) {
+      clearTimeout(waiting); waiting = 0;
+      go.disabled = false;
+      say(e instanceof TypeError ? "Couldn't send it. Check the phone's internet connection." : e.message, 'bad');
+    });
+  });
+  $('pair').addEventListener('submit', function (e) { e.preventDefault(); var c = tidy($('code').value); if (valid(c)) connect(c); else say('That code is not complete. It has 12 letters and numbers.', 'bad'); });
+  $('other').addEventListener('click', function () { store(null); history.replaceState(null, '', location.pathname); $('code').value = ''; clear(); ask(); });
+  function start() { var c = tidy(location.hash) || stored(); if (valid(c)) connect(c); else ask(location.hash.length > 1 ? 'The code in this link is not complete. Scan it again, or type it.' : ''); }
+  addEventListener('hashchange', start);
+  start();
+})();
+</script>
+</body>
+</html>

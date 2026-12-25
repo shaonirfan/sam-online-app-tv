@@ -29,6 +29,11 @@ Install a newer version the same way; My List and progress stay as long as the o
 - Settings shows when a new version exists, but it has to be installed as above.
 - The keyboard key on the search screen opens Samsung's own keyboard instead of voice search.
 
+## Your own subtitles, from a phone
+While a video plays: **Subtitles → From phone…**, scan the code, choose an `.srt`, `.vtt`, `.ass` or a `.zip` with them, send. Bookmark the page: later files need no scanning and replace the one on screen. The last file is kept for that video.
+
+The phone's page is [`docs/index.html`](../docs/index.html) (GitHub Pages: Settings → Pages → Deploy from a branch → `main`, `/docs`). Files travel through [ntfy.sh](https://ntfy.sh) on a channel named by the TV's random code; anyone who knows the code can send to that TV, and *New code* replaces it. The TV connects there only after the code was shown once.
+
 ## Remote
 
 OK play/pause · ◀ ▶ seek 10 s (hold for faster) · ▲ ▼ controls · Back closes · ▶ on a poster plays it at once.

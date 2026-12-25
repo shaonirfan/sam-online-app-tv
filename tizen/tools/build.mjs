@@ -17,6 +17,9 @@ await build({
   define: { __VERSION__: JSON.stringify(version), __OS_KEY__: JSON.stringify(process.env.OPENSUBTITLES_API_KEY || '') },
 });
 ['index.html', 'style.css', 'icon.png'].forEach((f) => copyFileSync(path.join(root, f), path.join(out, f)));
+const font = path.join(root, 'node_modules/@fontsource/noto-sans-bengali');
+copyFileSync(path.join(font, 'files/noto-sans-bengali-bengali-600-normal.woff2'), path.join(out, 'bangla.woff2'));
+copyFileSync(path.join(font, 'LICENSE'), path.join(out, 'bangla-LICENSE.txt'));
 writeFileSync(path.join(out, 'config.xml'), readFileSync(path.join(root, 'config.xml'), 'utf8').replace('@VERSION@', version));
 const wgt = path.join(dist, `SAM-Online-TV-Samsung-v${version}.wgt`);
 execFileSync('zip', ['-q', '-X', '-r', wgt, '.'], { cwd: out });

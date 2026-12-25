@@ -6,6 +6,8 @@ import { AvplayBackend, Html5Backend, hasAvplay } from '../src/backends.js';
 import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../src/subtitles.js';
 import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
+import * as phone from '../src/phone.js';
+import { qrCanvas } from './qr.js';
 import { sameOn, siblingsPlan, versionsOf } from '../src/catalog.js';
 import { MseBackend, playable } from '../src/mse.js';
 import { decode, lastSegment } from '../src/names.js';
@@ -13,7 +15,7 @@ import { normalize } from '../src/names.js';
 import * as store from '../src/store.js';
 import { decodePgs } from '../src/pgs.js';
 import { trackLabel, disambiguate, language } from '../src/tracks.js';
-import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, toast, topModal } from './ui.js';
+import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, panelDialog, toast, topModal } from './ui.js';
 
 /* global webapis */
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
@@ -35,6 +37,7 @@ export class PlayerScreen {
     this.controls = true; this.scrub = null; this.repeat = 0; this.focusBar = false;
     this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.lastTouch = Date.now();
     this.build();
+    this.listenPhone();
   }
 
   get item() { return this.queue[this.index]; }
@@ -79,6 +82,7 @@ export class PlayerScreen {
   destroy() {
     this.save();
     this.dead = true;
+    if (this.inbox) this.inbox.close();
     this.closeStream();
     clearInterval(this.ticker); clearInterval(this.countdown); clearTimeout(this.seekTimer);
     document.removeEventListener('visibilitychange', this.vis);
@@ -119,7 +123,7 @@ export class PlayerScreen {
     this.save();
     const gen = (this.gen = (this.gen || 0) + 1);
     this.index = index; this.ready = false; this.ended = false; this.error = null;
-    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.mkv = null; this.closeStream(); this.pending = null; this.scrub = null;
+    this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.phoneSub = null; this.mkv = null; this.closeStream(); this.pending = null; this.scrub = null;
     this.subs.textContent = ''; this.fail.className = 'pfail'; this.hideUpNext();
     this.setBuffering(true);
     this.focusBar = false; this.row.items = []; this.row.cur = this.index > 0 ? 2 : 1; // play / pause
@@ -149,10 +153,11 @@ export class PlayerScreen {
     // Subtitles load alongside the video: a slow folder never delays the start.
     this.inside = undefined;
     this.readInside(url, gen);
-    const [saved, folder] = await Promise.all([online.cachedOnline(url), findSubtitles(url)]);
+    const [saved, folder, sent] = await Promise.all([online.cachedOnline(url), findSubtitles(url), phone.cachedPhone(url)]);
     if (gen !== this.gen || this.dead) return;
     this.folderSubs = folder;
     if (saved) this.setOnline(saved);
+    if (sent && !this.phoneSub) this.phoneSub = sent; // one may have arrived meanwhile
     this.subsKnown = gen;
     this.autoSubtitle();
   }
@@ -405,10 +410,11 @@ export class PlayerScreen {
   // ---------------------------------------------------------------- subtitles + audio
   setOnline(saved) { this.onlineSub = saved; }
 
-  /** Default choice: downloaded online > folder file in the preferred language > embedded track > none. */
+  /** Default choice: sent from the phone > downloaded online > folder file in the preferred language > embedded track > none. */
   autoSubtitle() {
     const want = store.settings.subtitleLanguage;
     if (this.subPicked === this.gen || this.subsKnown !== this.gen) return;
+    if (this.phoneSub) { this.pick({ kind: 'phone' }); return; }
     if (this.onlineSub) { this.pick({ kind: 'online' }); return; }
     if (!want) return;
     const f = this.folderSubs.filter((s) => s.lang === want)[0] || (want === 'en' && this.folderSubs.filter((s) => s.lang === 'und')[0]);
@@ -433,6 +439,7 @@ export class PlayerScreen {
     this.closeStream();
     if (choice.kind === 'mkv') { this.stream = new MkvSubtitles(this.mkv, choice.track); this.cues = this.stream.cues; }
     if (choice.kind === 'emb') this.selectTrack(choice.track);
+    if (choice.kind === 'phone') { this.cues = parseSubtitle(this.phoneSub.text); this.offset = this.phoneSub.offset || 0; }
     if (choice.kind === 'online') { this.cues = parseSubtitle(this.onlineSub.text); this.offset = this.onlineSub.offset || 0; }
     if (choice.kind === 'file') {
       try {
@@ -452,12 +459,14 @@ export class PlayerScreen {
   subtitleMenu() {
     const s = this.sub, opts = [{ label: 'Off', selected: s.kind === 'off', go: () => this.pick({ kind: 'off' }, true) }];
     const tracks = [];
+    if (this.phoneSub) tracks.push({ label: 'From phone · ' + this.phoneSub.name.slice(0, 60), selected: s.kind === 'phone', go: () => this.pick({ kind: 'phone' }, true) });
     if (this.onlineSub) tracks.push({ label: 'English (OpenSubtitles)', selected: s.kind === 'online', go: () => this.pick({ kind: 'online' }, true) });
     this.folderSubs.forEach((f) => tracks.push({ label: f.label, selected: s.src === f, go: () => this.pick({ kind: 'file', src: f }, true) }));
     this.textTracks().forEach((t) => tracks.push({ label: trackLabel(t), selected: (s.kind === 'emb' || s.kind === 'mkv') && s.index === t.index, go: () => this.pickInside(t, true) }));
     const labels = disambiguate(tracks.map((t) => t.label));
     tracks.forEach((t, i) => { t.label = labels[i]; opts.push(t); });
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
+    opts.push({ label: 'From phone…', go: () => this.phoneMenu() });
     if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
     listDialog('Subtitles', opts, (i) => { opts[i].go(); this.showControls(); });
   }
@@ -473,7 +482,38 @@ export class PlayerScreen {
     listDialog('Subtitle sync', steps.map((ms) => ({ label: 'Show subtitles ' + sec(ms) + (ms < 0 ? ' earlier' : ' later') })), (i) => {
       this.offset += steps[i];
       if (this.sub.kind === 'online') { this.onlineSub.offset = this.offset; online.saveOnline(this.item.url, this.onlineSub); }
+      if (this.sub.kind === 'phone') { this.phoneSub.offset = this.offset; phone.savePhone(this.item.url, this.phoneSub); }
       toast('Subtitles moved ' + sec(steps[i]) + (steps[i] < 0 ? ' earlier' : ' later'));
+    });
+  }
+
+  /** Shows the code to scan. Once seen, the player listens during every video. */
+  phoneMenu() {
+    const code = phone.pairedCode() || phone.newCode(), state = h('p', 'pstate', '');
+    this.listenPhone();
+    this.phoneState = () => { state.textContent = this.linked ? 'Ready. Choose a file on your phone.' : 'Connecting to ntfy.sh. The TV needs internet for this.'; };
+    this.phoneState();
+    const done = () => { this.phoneState = null; this.phoneBox = null; };
+    this.phoneBox = panelDialog('Subtitles from your phone', h('div', 'pair', [qrCanvas(phone.pageUrl(code), 380), h('div', '', [h('p', '', '1. Scan this with your phone. The page that opens can be bookmarked, so you scan only once.\n2. Choose an .srt file there and send it.'), h('p', 'pcode', 'Code: ' + phone.showCode(code)), state])]), [
+      { label: 'Done', icon: 'check', primary: true, ok: done },
+      { label: 'New code', icon: 'replay', ok: () => { done(); phone.newCode(); if (this.inbox) this.inbox.close(); this.inbox = null; this.phoneMenu(); } }], done);
+  }
+  listenPhone() {
+    const code = phone.pairedCode();
+    if (this.inbox || !code) return;
+    this.linked = false;
+    this.inbox = phone.listen(code, {
+      state: (ok) => { this.linked = ok; if (this.phoneState) this.phoneState(); },
+      failed: (e, name) => { toast("Couldn't use " + (name || 'the file from your phone') + ': ' + e.message, 5000); phone.answer(code, { ok: false, text: e.message }); },
+      file: (s) => {
+        const it = this.item;
+        this.phoneSub = s;
+        phone.savePhone(it.url, s);
+        if (this.phoneBox) this.phoneBox.back();
+        this.pick({ kind: 'phone' }, true);
+        toast('Subtitle from your phone: ' + s.name, 4000);
+        phone.answer(code, { ok: true, text: (it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title) ? it.seriesTitle + ' ' : '') + it.title });
+      },
     });
   }
 
