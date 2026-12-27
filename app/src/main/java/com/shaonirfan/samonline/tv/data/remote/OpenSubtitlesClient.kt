@@ -17,7 +17,15 @@ data class OnlineSubtitle(
     /** Matched by file fingerprint: almost always perfectly in sync. */
     val hashMatch: Boolean,
     val hearingImpaired: Boolean,
+    /** The film (or series) it belongs to, as OpenSubtitles lists it. */
+    val film: String = "",
+    val filmYear: Int? = null,
+    /** Set when the subtitle is for another, similarly named film. */
+    val otherFilm: Boolean = false,
 )
+
+/** An entry of OpenSubtitles' list of films and series. */
+data class Feature(val id: String, val title: String, val otherTitles: List<String>, val year: Int?, val isSeries: Boolean?)
 
 class OpenSubtitlesException(message: String, val quotaExceeded: Boolean = false) : IOException(message)
 
@@ -60,12 +68,16 @@ class OpenSubtitlesClient(
         season: Int?,
         episode: Int?,
         language: String = "en",
+        filmId: String? = null,
+        seriesId: String? = null,
     ): List<OnlineSubtitle> = withContext(Dispatchers.IO) {
         // The API wants lowercase, alphabetically sorted parameters (otherwise it redirects).
         val params = sortedMapOf<String, String>()
         params["languages"] = language
         moviehash?.let { params["moviehash"] = it }
         query?.takeIf { it.isNotBlank() }?.let { params["query"] = it.lowercase() }
+        filmId?.let { params["id"] = it }
+        seriesId?.let { params["parent_feature_id"] = it }
         year?.let { params["year"] = it.toString() }
         season?.let { params["season_number"] = it.toString() }
         episode?.let { params["episode_number"] = it.toString() }
@@ -76,6 +88,8 @@ class OpenSubtitlesClient(
         (0 until data.length()).mapNotNull { i ->
             val a = data.optJSONObject(i)?.optJSONObject("attributes") ?: return@mapNotNull null
             val file = a.optJSONArray("files")?.optJSONObject(0) ?: return@mapNotNull null
+            val f = a.optJSONObject("feature_details") ?: JSONObject()
+            val series = f.text("parent_title").ifBlank { f.text("movie_name").substringBefore(" - S", "") }
             OnlineSubtitle(
                 fileId = file.optLong("file_id"),
                 release = a.optString("release").ifBlank { file.optString("file_name") },
@@ -83,9 +97,30 @@ class OpenSubtitlesClient(
                 downloads = a.optInt("download_count"),
                 hashMatch = a.optBoolean("moviehash_match"),
                 hearingImpaired = a.optBoolean("hearing_impaired"),
+                film = if (season != null) series.ifBlank { f.text("title") } else f.text("title"),
+                filmYear = f.optInt("year").takeIf { it > 0 && season == null },
             )
         }
     }
+
+    suspend fun features(title: String, year: Int?): List<Feature> = withContext(Dispatchers.IO) {
+        val q = "query=" + URLEncoder.encode(title.lowercase(), "UTF-8").replace("+", "%20") + (year?.let { "&year=$it" } ?: "")
+        val data = request("GET", "/features?$q", null, auth = false).optJSONArray("data") ?: return@withContext emptyList()
+        (0 until data.length()).mapNotNull { i ->
+            val a = data.optJSONObject(i)?.optJSONObject("attributes") ?: return@mapNotNull null
+            val aka = a.optJSONArray("title_aka")
+            Feature(
+                id = a.text("feature_id"),
+                title = a.text("title"),
+                otherTitles = listOf(a.text("original_title")) + (0 until (aka?.length() ?: 0)).map { aka!!.optString(it) },
+                year = a.optInt("year").takeIf { it > 0 },
+                isSeries = a.text("feature_type").takeIf { it.isNotBlank() }?.contains("tv", ignoreCase = true),
+            )
+        }
+    }
+
+    /** optString turns a JSON null into the word "null". */
+    private fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name)
 
     /** Returns the subtitle text (SRT) and how many downloads are left today (-1 if unknown). */
     suspend fun download(fileId: Long): Pair<String, Int> = withContext(Dispatchers.IO) {

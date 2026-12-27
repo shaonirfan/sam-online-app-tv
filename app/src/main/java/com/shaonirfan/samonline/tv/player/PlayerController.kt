@@ -309,6 +309,13 @@ class PlayerController(
         if (explainAgain) explain.restart(item, folderSubs)
     }
 
+    /** The downloaded subtitle was the wrong one: back to what the video itself has. */
+    fun removeOnlineSubtitle() {
+        val item = current ?: return
+        container.onlineSubtitles.remove(item.url)
+        attachOnlineSubtitle()
+    }
+
     /** "Bangla", "English" or "" to switch the explanation off. */
     fun explainIn(language: String) {
         current?.let { explain.choose(it, folderSubs, language) }

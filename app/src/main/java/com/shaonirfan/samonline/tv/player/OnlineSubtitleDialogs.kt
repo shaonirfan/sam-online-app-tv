@@ -73,11 +73,12 @@ fun OnlineSubtitleDialog(controller: PlayerController, repo: OnlineSubtitleRepos
         is OnlineState.Downloading -> StatusDialog("Downloading subtitle…", s.sub.release, onDone)
         is OnlineState.Failed -> StatusDialog("Online subtitles", s.message, onDone, showClose = true)
         is OnlineState.Results -> TrackDialog(
-            title = "English subtitles online",
+            title = if (s.subs.first().otherFilm) "None for this film. Similar names:" else "English subtitles online",
             options = s.subs.map { sub ->
                 buildString {
                     if (sub.hashMatch) append("✓ Exact match · ")
-                    append(sub.release.take(70))
+                    if (sub.otherFilm) append(sub.film).append(sub.filmYear?.let { " ($it)" } ?: "").append(" · ")
+                    append(sub.release.take(if (sub.otherFilm) 40 else 70))
                     if (sub.hearingImpaired) append(" · SDH")
                     append(" · ").append(formatCount(sub.downloads)).append(" downloads")
                 } to false

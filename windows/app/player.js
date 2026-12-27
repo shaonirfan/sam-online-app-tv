@@ -2,11 +2,12 @@
 /* global sam */
 import * as online from '../../tizen/src/opensubtitles.js';
 import * as store from '../../tizen/src/store.js';
+import { cachedPhone as cachedOwn, savePhone as saveOwn } from '../../tizen/src/phone.js';
 import { ExplainSession, hasKey, sourceFile, sourceMkv, sourceText } from '../../tizen/src/explain.js';
 import { keyDialog } from './geminikey.js';
 import { bestTrack, openMkv } from '../../tizen/src/mkv.js';
 import { sameOn, siblingsPlan, versionsOf } from '../../tizen/src/catalog.js';
-import { decodeText, findSubtitles } from '../../tizen/src/subtitles.js';
+import { decodeText, findSubtitles, parseSubtitle } from '../../tizen/src/subtitles.js';
 import { decode, displayTitle, lastSegment, normalize } from '../../tizen/src/names.js';
 import { disambiguate, language, trackLabel } from '../../tizen/src/tracks.js';
 import { request } from '../../tizen/src/http.js';
@@ -86,6 +87,8 @@ export class Player {
     document.addEventListener('pointerdown', this.pd = () => { this.skipClick = menuOpen(); }, true);
     this.stage.addEventListener('dblclick', () => { clearTimeout(single); sam.window('fullscreen'); });
     this.stage.addEventListener('contextmenu', (e) => { e.preventDefault(); this.menu({ x: e.clientX, y: e.clientY }); });
+    this.el.addEventListener('dragover', (e) => e.preventDefault());
+    this.el.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) this.openFile(f); });
     this.el.addEventListener('wheel', (e) => { if (e.target.closest('.side')) return; this.volume(pref.volume + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
   }
 
@@ -120,7 +123,7 @@ export class Player {
   async load(i, start) {
     this.save();
     const gen = this.gen = (this.gen || 0) + 1;
-    Object.assign(this, { index: i, picked: false, offset: 0, folder: [], added: {}, online: null, drag: null, openedAt: Date.now(), start: start || 0, over: false, error: null });
+    Object.assign(this, { index: i, picked: false, offset: 0, folder: [], added: {}, online: null, own: null, drag: null, openedAt: Date.now(), start: start || 0, over: false, error: null });
     this.err.hidden = this.upnext.hidden = true; clearInterval(this.count);
     this.lines.clear(); this.drawLine(null);
     this.wait(true); this.wake();
@@ -131,9 +134,9 @@ export class Player {
     sam.window('title', it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title) ? it.seriesTitle + ' ' + it.title : it.title);
     this.engine.open(it.url, start || 0, { speed: this.engine.p.speed || 1 });
     this.say(this.name.textContent + (start > 10000 ? '\nResumed at ' + clock(start) : ''), 3500);
-    const [own, folder] = await Promise.all([online.cachedOnline(it.url), findSubtitles(it.url)]);
+    const [web, folder, own] = await Promise.all([online.cachedOnline(it.url), findSubtitles(it.url), cachedOwn(it.url)]);
     if (gen !== this.gen || this.dead) return;
-    this.online = own || null; this.folder = folder; this.known = gen;
+    this.online = web || null; if (!this.own) this.own = own || null; this.folder = folder; this.known = gen;
     this.autoSub();
     this.lines.open(this.item);
   }
@@ -281,6 +284,8 @@ export class Player {
       const l = this.subList(), on = this.engine.tracks('sub').some((t) => t.selected);
       kids = [head('Subtitles'), choice('Off', !on, () => this.pick(null, true)), ...l.map((s) => choice(s.label, s.on, () => this.pick(s.src, true)))];
       if (online.isConfigured()) kids.push(button('Search OpenSubtitles', 'search', () => this.searchOnline(), 'wide'));
+      kids.push(button('Open a subtitle file', 'folder', () => this.chooseFile(), 'wide'));
+      if (this.sub === 'online' || this.sub === 'own') kids.push(h('button.link.drop', { onclick: () => this.dropSub(this.sub) }, 'Wrong subtitle? Remove it'));
       const x = this.paintedLang = this.lines.language;
       kids.push(h('hr'), h('h3', 'Explain with Gemini'), h('div.seg', [['', 'Off'], ['Bangla', 'Bangla'], ['English', 'English']].map(([v, l]) => h('button' + (x === v ? '.on' : ''), { onclick: () => { this.explainIn(v); this.paintPanel(); } }, l))), h('p.exstate', x ? this.lines.status : 'Shows what difficult lines mean as a second subtitle.'));
       if (on) kids.push(h('hr'), stepper('Timing', this.offset, (d) => this.delay(d)), slide('Size', 20, 90, pref.subSize, (v) => Math.round(v / 0.44) + '%', (v) => { pref.subSize = v; savePref(); set('sub-font-size', v); }, 44), slide('Height', 50, 100, pref.subPos, (v) => 100 - v + '%', (v) => { pref.subPos = v; savePref(); this.up = null; this.raise(); if (!this.up) set('sub-pos', v); }, 96));
@@ -302,6 +307,7 @@ export class Player {
   // ---------------------------------------------------------------- subtitles
   subList() {
     const t = this.engine.tracks('sub'), out = [];
+    if (this.own) out.push({ label: this.own.name, src: 'own', on: t.some((s) => s.selected && s.index === this.added.own) });
     if (this.online) out.push({ label: 'English (OpenSubtitles)', src: 'online', on: t.some((s) => s.selected && s.index === this.added.online) });
     this.folder.forEach((f) => out.push({ label: f.label.replace(/ · /g, ', '), src: f, on: t.some((s) => s.selected && s.index === this.added[f.url]) }));
     t.filter((s) => !s.added).forEach((s) => out.push({ label: trackLabel(s).replace(/ · /g, ', '), src: s, on: s.selected }));
@@ -309,11 +315,12 @@ export class Player {
     out.forEach((o, i) => { o.label = l[i]; });
     return out;
   }
-  /** Downloaded online > a file next to the video in the wanted language > a track inside it > none. */
+  /** A file the person opened > downloaded online > a file next to the video in the wanted language > a track inside it > none. */
   autoSub() {
     const want = store.settings.subtitleLanguage;
     if (this.picked || this.known !== this.gen || this.readyGen !== this.gen) return;
     this.picked = true;
+    if (this.own) { this.pick('own'); return; }
     if (this.online) { this.pick('online'); return; }
     if (!want) return;
     const f = this.folder.find((s) => s.lang === want) || (want === 'en' && this.folder.find((s) => s.lang === 'und')), t = this.engine.tracks('sub').filter((s) => !s.added);
@@ -325,20 +332,20 @@ export class Player {
     this.sub = src; this.offset = 0;
     set('sub-delay', 0);
     if (!src) set('sid', 'no');
-    else if (src !== 'online' && !src.url) set('sid', src.index);
+    else if (typeof src !== 'string' && !src.url) set('sid', src.index);
     else {
-      const key = src === 'online' ? 'online' : src.url;
+      const key = typeof src === 'string' ? src : src.url, kept = { online: this.online, own: this.own }[key];
       try {
         if (this.added[key] == null) {
           let text, ext = 'srt';
-          if (src === 'online') text = this.online.text;
+          if (kept) { text = kept.text; if (src === 'own') ext = /^\s*Dialogue:/m.test(text) ? 'ass' : /^\uFEFF?\s*WEBVTT/.test(text) ? 'vtt' : 'srt'; }
           else { const r = await request(src.url, { binary: true, timeout: 15000 }); if (r.status !== 200) throw new Error('HTTP ' + r.status); text = decodeText(r.data); ext = src.url.replace(/^.*\./, '').toLowerCase(); }
           if (gen !== this.gen || this.dead) return;
-          this.added[key] = await sam.subtitle(text, src === 'online' ? 'OpenSubtitles' : src.label, src === 'online' ? 'en' : src.lang, ext);
+          this.added[key] = await sam.subtitle(text, src === 'online' ? 'OpenSubtitles' : kept ? kept.name : src.label, src === 'online' ? 'en' : kept ? '' : src.lang, ext);
         }
         if (gen !== this.gen || this.dead || this.sub !== src) return;
         set('sid', this.added[key]);
-        if (src === 'online' && this.online.offset) { this.offset = this.online.offset; set('sub-delay', this.offset / 1000); }
+        if (kept && kept.offset) { this.offset = kept.offset; set('sub-delay', this.offset / 1000); }
       } catch (e) { if (byUser) notice("Couldn't load these subtitles: " + reason(e), 5000); }
     }
     if (byUser) this.say(src ? 'Subtitles on' : 'Subtitles off');
@@ -347,29 +354,69 @@ export class Player {
     this.offset = d == null ? 0 : this.offset + d;
     set('sub-delay', this.offset / 1000);
     if (this.sub === 'online') { this.online.offset = this.offset; online.saveOnline(this.item.url, this.online); }
+    if (this.sub === 'own') { this.own.offset = this.offset; saveOwn(this.item.url, this.own); }
     this.say('Subtitles ' + sec(this.offset));
     clearTimeout(this.saveT); this.saveT = setTimeout(() => { if (!this.dead) this.lines.export(); }, 2000);
     if (this.open === 'subs') this.paintPanel();
   }
   async searchOnline() {
-    const it = this.item, gen = this.gen, body = h('div.results', h('div.busy', [h('i.spin'), 'Looking for English subtitles'])), d = dialog('OpenSubtitles', body, [button('Close', null, () => d.close())]);
+    const it = this.item, gen = this.gen, q = online.queryFrom(it.url, it.seriesTitle), body = h('div.results'), field = h('input.field', { type: 'text', spellcheck: 'false', 'aria-label': 'Title' });
+    field.value = q.title + (q.year ? ' ' + q.year : '');
+    const d = dialog('OpenSubtitles', [h('div.find', [field, button('Search', 'search', () => look(field.value.trim()))]), body], [button('Close', null, () => d.close())]);
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') look(field.value.trim()); });
     const fail = (e) => body.replaceChildren(h('p', e.message + (e.quota && !store.settings.osUser ? '. Sign in under Settings for 20 downloads a day.' : '')));
+    const take = async (s) => {
+      body.replaceChildren(h('div.busy', [h('i.spin'), 'Downloading']));
+      try { const r = await online.downloadOnline(s, it.url); d.close(); if (gen !== this.gen || this.dead) return; this.online = r.saved; delete this.added.online; await this.pick('online', true); this.lines.restart(); if (r.remaining >= 0) notice('Subtitles added. ' + r.remaining + ' downloads left today.', 4000); } catch (e) { fail(e); }
+    };
+    let last = 0;
+    const look = async (typed) => {
+      const mine = ++last;
+      body.replaceChildren(h('div.busy', [h('i.spin'), 'Looking for English subtitles']));
+      try {
+        const l = await online.searchOnline(it.url, it.seriesTitle, typed);
+        if (mine !== last) return;
+        if (!l.length) { fail(new Error('No English subtitles were found.')); return; }
+        const n = (s) => [s.other, s.exact && 'made for this file', s.sdh && 'with sound descriptions', s.downloads.toLocaleString('en-US') + ' downloads'].filter(Boolean).join(', ');
+        body.replaceChildren(...[l[0].other && h('p.warn', 'Nothing for this title. These belong to films with a similar name:'), ...l.map((s) => h('button.opt', { title: s.release, onclick: () => take(s) }, [h('span', s.release), h('small', n(s))]))].filter(Boolean));
+      } catch (e) { if (mine === last) fail(e); }
+    };
+    look();
+  }
+  chooseFile() {
+    const f = h('input', { type: 'file', accept: '.srt,.vtt,.ass,.ssa' });
+    f.addEventListener('change', () => { if (f.files[0]) this.openFile(f.files[0]); });
+    f.click();
+  }
+  async openFile(f) {
+    const gen = this.gen;
     try {
-      const l = await online.searchOnline(it.url, it.seriesTitle);
-      if (!l.length) { fail(new Error('No English subtitles were found for this video.')); return; }
-      body.replaceChildren(...l.map((s) => h('button.opt', { title: s.release, onclick: async () => {
-        body.replaceChildren(h('div.busy', [h('i.spin'), 'Downloading']));
-        try { const r = await online.downloadOnline(s, it.url); d.close(); if (gen !== this.gen || this.dead) return; this.online = r.saved; delete this.added.online; await this.pick('online', true); this.lines.restart(); if (r.remaining >= 0) notice('Subtitles added. ' + r.remaining + ' downloads left today.', 4000); } catch (e) { fail(e); }
-      } }, [h('span', s.release), h('small', [s.exact && 'made for this file', s.sdh && 'with sound descriptions', s.downloads.toLocaleString('en-US') + ' downloads'].filter(Boolean).join(', '))])));
-    } catch (e) { fail(e); }
+      if (f.size > 5e6) throw new Error('it is too big');
+      const text = decodeText(await f.arrayBuffer());
+      if (!parseSubtitle(text).length) throw new Error('it has no subtitle lines');
+      if (gen !== this.gen || this.dead) return;
+      this.own = { name: f.name.slice(0, 120), text, offset: 0 }; delete this.added.own;
+      saveOwn(this.item.url, this.own);
+      await this.pick('own', true);
+      this.lines.restart();
+      if (this.open === 'subs') this.paintPanel();
+    } catch (e) { notice("Couldn't use " + f.name + ': ' + reason(e), 5000); }
+  }
+  /** It was the wrong one: forget it, and go back to what the video itself has. */
+  dropSub(which) {
+    if (which === 'own') { this.own = null; saveOwn(this.item.url, undefined); } else { this.online = null; online.removeOnline(this.item.url); }
+    delete this.added[which];
+    this.pick(null); this.picked = false; this.autoSub();
+    this.lines.restart();
+    this.paintPanel();
   }
 
   // ---------------------------------------------------------------- the explanation (a second subtitle)
   explainSources(busy) {
     const it = this.item, on = this.online, cur = this.sub, files = [...this.folder.filter((f) => f.lang === 'en'), ...this.folder.filter((f) => f.lang === 'und')], moved = (same) => () => (same(this.sub) ? this.offset : 0);
-    const file = (f) => sourceFile(f.url, moved((s) => s === f)), web = on && sourceText(on.text, () => on.offset || 0);
+    const file = (f) => sourceFile(f.url, moved((s) => s === f)), web = on && sourceText(on.text, () => on.offset || 0), own = this.own, mine = own && sourceText(own.text, () => own.offset || 0);
     // What is on screen comes first.
-    return [cur && cur.url && files.includes(cur) && file(cur), web, ...files.map(file), !/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(it.url) && sourceMkv(() => openMkv(it.url), moved((s) => !!s && s !== 'online' && !s.url), busy)].filter(Boolean);
+    return [cur === 'online' && web, cur && cur.url && files.includes(cur) && file(cur), mine, web, ...files.map(file), !/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(it.url) && sourceMkv(() => openMkv(it.url), moved((s) => !!s && typeof s !== 'string' && !s.url), busy)].filter(Boolean);
   }
   explainIn(language) {
     const gen = this.gen, go = () => { if (gen === this.gen && !this.dead) this.lines.choose(this.item, language); };

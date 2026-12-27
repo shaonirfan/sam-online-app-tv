@@ -1,5 +1,6 @@
 /** Window frame around the pages: sidebar, toolbar, status bar, history, shortcuts. */
 /* global sam */
+import { configure } from '../../tizen/src/opensubtitles.js';
 import { setGemini } from '../../tizen/src/explain.js';
 import * as catalog from '../../tizen/src/catalog.js';
 import * as store from '../../tizen/src/store.js';
@@ -16,7 +17,7 @@ import { FolderPage, HistoryPage, HomePage, LibraryPage, MyListPage, SearchPage,
 import { categories, setWatched, watched } from './library.js';
 import { closeMenu, dialog, button, h, icon, iconButton, menu, menuOpen, notice, number, reason } from './ui.js';
 
-if (window.SAM_PREVIEW) { const p = JSON.parse(JSON.stringify(window.SAM_PREVIEW)); setSources(p.categories); if (p.circleApi) setCircleApi(p.circleApi); if (p.gemini) setGemini(p.gemini); }
+if (window.SAM_PREVIEW) { const p = JSON.parse(JSON.stringify(window.SAM_PREVIEW)); setSources(p.categories); if (p.circleApi) setCircleApi(p.circleApi); if (p.gemini) setGemini(p.gemini); if (p.os) configure(p.os); }
 const root = document.documentElement, KINDS = { home: HomePage, library: LibraryPage, folder: FolderPage, search: SearchPage, mylist: MyListPage, history: HistoryPage, settings: SettingsPage };
 let trail = [], at = -1, player = null;
 if (store.settings.skip == null) store.settings.skip = 10;

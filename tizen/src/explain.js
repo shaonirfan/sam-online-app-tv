@@ -245,7 +245,7 @@ export class ExplainSession {
   async fetchOnline(item, alive) {
     if (!online.isConfigured()) throw new Error('This video has no English subtitle to explain');
     const best = (await online.searchOnline(item.url, item.seriesTitle))[0];
-    if (!best) throw new Error('No English subtitle was found for this video');
+    if (!best || best.other) throw new Error('No English subtitle was found for this film');
     if (!alive()) return null;
     const r = await online.downloadOnline(best, item.url), items = linesOf(r.saved.text);
     if (!items.length) throw new Error('The English subtitle found online is empty');

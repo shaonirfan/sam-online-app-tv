@@ -41,8 +41,9 @@ HASH = moviehash(VIDEO)
 SRT = "1\r\n00:00:01,000 --> 00:00:03,500\r\nCaf\xe9 is open\r\n\r\n2\r\n00:01:02,250 --> 00:01:04,000\r\nSecond line\r\n".encode("cp1252")
 
 
-def sub(fid, release, hash_match, downloads, hi=False, lang="en"):
-    return {"id": str(fid), "attributes": {"language": lang, "download_count": downloads, "hearing_impaired": hi,
+def sub(fid, release, hash_match, downloads, hi=False, lang="en", film=None):
+    return {"id": str(fid), "attributes": {"feature_details": film or {"feature_type": "Movie", "title": "The Movie", "movie_name": "2023 - The Movie", "year": 2023},
+            "language": lang, "download_count": downloads, "hearing_impaired": hi,
             "release": release, "moviehash_match": hash_match, "files": [{"file_id": fid, "file_name": release + ".srt"}]}}
 
 
@@ -108,6 +109,15 @@ class H(BaseHTTPRequestHandler):
                 self._json(400, {"message": "params must be lowercase and sorted: " + u.query}); return
             q = dict(pairs)
             data = []
+            # What the real API answered for a small film with a famous namesake (Dec 2026): its only subtitle isn't on the page.
+            project = {"feature_type": "Movie", "title": "Project Hail Mary", "movie_name": "2026 - Project Hail Mary", "year": 2026}
+            if q.get("query") == "hail mary" or q.get("query") == "nail mary":
+                self._json(200, {"data": [sub(10 + i, f"Project.Hail.Mary.2026.1080p.{i}", False, 514254 - i, film=project) for i in range(50)]}); return
+            if q.get("id") == "4791929":
+                self._json(200, {"data": [sub(2, "Hail Mary 2026 AAC WEB-DL h264 Esub Runtime 2:29:48", False, 2, film={"feature_type": "Movie", "title": "Hail Mary", "year": 2026})]}); return
+            if q.get("query") and q.get("type") == "episode":
+                show = {"feature_type": "Episode", "title": "Gray Matter", "movie_name": "Breaking Bad - S01E05  Gray Matter", "parent_title": "Breaking Bad", "year": 2008}
+                self._json(200, {"data": [sub(70, "Breaking.Bad.S01E05", False, 5, film=show), sub(71, "Breaking.Bad.S01E05.forced", False, 9, film=show), sub(72, "Bad.Show.S01E05", False, 99, film=dict(show, parent_title="Bad Show"))] }); return
             if q.get("moviehash") == HASH:
                 data.append(sub(1, "Movie.2023.1080p.WEB-DL.EXACT", True, 1200))
             if q.get("query"):
@@ -115,6 +125,13 @@ class H(BaseHTTPRequestHandler):
                 data.append(sub(3, "Movie.2023.SDH", False, 90000, hi=True))
                 data.append(sub(4, "Movie.2023.French", False, 99999, lang="fr"))
             self._json(200, {"total_count": len(data), "data": data, "echo": q})
+            return
+        if u.path == "/api/v1/features":
+            if not self._api_ok():
+                return
+            rows = [("2877254", "project hail mary", "Project Hail Mary", "2026"), ("2989218", "the hail mary", "The Hail Mary", "2026"), ("4791929", "hail mary", "ഹെയ്ൽ മേരി", "2026"), ("470097", "hail mary", "Hail Mary", "2017")]
+            q = dict(parse_qsl(u.query))
+            self._json(200, {"data": [{"attributes": {"feature_id": a, "title": b, "original_title": c, "year": y, "title_aka": [b], "feature_type": "Movie"}} for a, b, c, y in rows if q.get("year") in (None, y)] if "hail" in q["query"] else []})
             return
         self._json(404, {"message": "not found"})
 

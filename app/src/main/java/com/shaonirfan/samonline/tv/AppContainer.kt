@@ -26,7 +26,7 @@ class AppContainer(context: Context) {
     val updates = com.shaonirfan.samonline.tv.data.update.UpdateManager(app)
     val onlineSubtitles = OnlineSubtitleRepository(
         client = OpenSubtitlesClient(BuildConfig.OPENSUBTITLES_API_KEY, USER_AGENT),
-        settings = settings,
+        account = { settings.openSubtitlesUser to settings.openSubtitlesPassword },
         dir = java.io.File(app.filesDir, "online_subs"),
         userAgent = USER_AGENT,
     )

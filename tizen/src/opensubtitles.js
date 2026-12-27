@@ -54,8 +54,40 @@ async function find(params) {
   const r = await api('GET', '/subtitles?' + qs);
   return (r.data || []).map((d) => {
     const a = d.attributes || {}, f = (a.files || [])[0] || {};
-    return { id: f.file_id, release: a.release || f.file_name || 'Subtitle', lang: a.language, downloads: a.download_count || 0, exact: !!a.moviehash_match, sdh: !!a.hearing_impaired };
+    return { id: f.file_id, release: a.release || f.file_name || 'Subtitle', lang: a.language, downloads: a.download_count || 0, exact: !!a.moviehash_match, sdh: !!a.hearing_impaired, film: a.feature_details || {} };
   });
+}
+
+// ---------------------------------------------------------------- the right film, not one with a similar name
+/** Letters and digits only: "WALL·E" = "Wall-E". */
+export const plainTitle = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[\s!-\/:-@[-`{-~\u00A1-\u00BF\u2000-\u206F]+/g, '');
+const noArticle = (s) => String(s || '').replace(/^\s*(the|an?)\s+/i, '');
+/** 2: the same title, 1: the same but for "The" or in another language, 0: another film. */
+export function titleScore(q, names, otherNames, itsYear) {
+  if (q.year && +itsYear && Math.abs(q.year - itsYear) > 1) return 0;
+  const want = plainTitle(q.title), bare = plainTitle(noArticle(q.title));
+  if (!want) return 0;
+  if (names.some((n) => plainTitle(n) === want)) return 2;
+  return names.concat(otherNames).some((n) => { const p = plainTitle(noArticle(n)); return p && p === bare; }) ? 1 : 0;
+}
+const showName = (f) => f.parent_title || (/ - S\d+E\d+/i.test(f.movie_name || '') ? f.movie_name.replace(/ - S\d+E\d+.*$/i, '') : f.title);
+const scoreOf = (q, s) => (s.exact ? 3 : titleScore(q, [q.season != null ? showName(s.film) : s.film.title], [], q.season != null ? null : s.film.year));
+/** OpenSubtitles' own list of films knows the ones whose few subtitles drown among a famous namesake's. */
+async function byFilm(q, ep) {
+  const look = async (y) => (await api('GET', '/features?query=' + encodeURIComponent(q.title.toLowerCase()) + (y ? '&year=' + y : ''))).data || [];
+  let best = 0, ids = [];
+  const take = (list) => list.forEach((x) => {
+    const a = x.attributes || {}, show = /tv/i.test(a.feature_type || '');
+    if (a.feature_type && show !== (q.season != null)) return;
+    const n = titleScore(q, [a.title], [a.original_title].concat(a.title_aka || []), q.season != null ? null : a.year);
+    if (n > best) { best = n; ids = []; }
+    if (n && n === best && ids.indexOf(a.feature_id) < 0) ids.push(a.feature_id);
+  });
+  take(await look(q.season == null && q.year));
+  if (!best && q.year && q.season == null) take(await look());
+  let out = [];
+  for (const id of ids.slice(0, 3)) out = out.concat(await find(q.season != null ? Object.assign({ parent_feature_id: id }, ep) : { id }));
+  return { best, list: out };
 }
 
 /** Title / year / SxxEyy guessed from the file name, falling back to the folder title. */
@@ -67,22 +99,40 @@ export function queryFrom(videoUrl, seriesTitle) {
   return { title, year: m ? null : +(year(file) || year(seriesTitle || '')) || null, season: m ? +m[1] : null, episode: m ? +m[2] : null };
 }
 
-/** Exact-file matches first (by fingerprint), then by title; most downloaded first. */
-export async function searchOnline(videoUrl, seriesTitle) {
+/**
+ * Subtitles made for this exact file first (by fingerprint), then those of the same film; most downloaded first.
+ * Only when there are none: those of similarly named films, marked with other = the film's name.
+ * typed: a title the person typed instead ("Hail Mary 2026").
+ */
+export async function searchOnline(videoUrl, seriesTitle, typed) {
   const q = queryFrom(videoUrl, seriesTitle);
+  if (typed) { q.title = displayTitle(typed) || typed; q.year = q.season == null ? +year(typed) || null : null; }
   const ep = q.season != null ? { season_number: q.season, episode_number: q.episode, type: 'episode' } : {};
   const hash = await movieHash(videoUrl).catch(() => null);
   let res = [];
   if (hash) res = await find(Object.assign({ moviehash: hash }, ep)).catch(() => []);
-  if (res.filter((s) => s.exact).length < 3) res = res.concat(await find(Object.assign({ query: q.title, year: q.year }, ep)));
+  if (res.filter((s) => s.exact).length < 3) {
+    res = res.concat(await find(Object.assign({ query: q.title, year: q.year }, ep)));
+    res.forEach((s) => { s.score = scoreOf(q, s); });
+    if (!res.some((s) => s.score >= 2)) {
+      const own = await byFilm(q, ep).catch(() => ({ list: [] }));
+      own.list.forEach((s) => { s.score = own.best; });
+      res = own.list.concat(res);
+    }
+  }
   const seen = {};
   res = res.filter((s) => s.id && String(s.lang).toLowerCase() === 'en' && !seen[s.id] && (seen[s.id] = true));
-  return sortBy(res, (a, b) => (b.exact - a.exact) || (a.sdh - b.sdh) || b.downloads - a.downloads).slice(0, 25);
+  const best = Math.max(0, ...res.map((s) => (s.exact ? 2 : s.score || 0)));
+  if (best) res = res.filter((s) => s.exact || s.score === best);
+  else res.forEach((s) => { const f = s.film; s.other = (f.parent_title || f.title || s.release) + (f.year && !f.parent_title ? ' (' + f.year + ')' : ''); });
+  const odd = (s) => /\bforced\b|commentary/i.test(s.release); // only foreign parts, or somebody talking about the film
+  return sortBy(res, (a, b) => (b.exact - a.exact) || (odd(a) - odd(b)) || (a.sdh - b.sdh) || b.downloads - a.downloads).slice(0, 25);
 }
 
 const key = (videoUrl) => 'sub:' + videoUrl;
 /** {text, offset} downloaded earlier for this video, or undefined. */
 export const cachedOnline = (videoUrl) => idbGet('kv', key(videoUrl));
+export const removeOnline = (videoUrl) => idbSet('kv', key(videoUrl), undefined);
 export const saveOnline = (videoUrl, sub) => idbSet('kv', key(videoUrl), sub);
 
 export async function downloadOnline(sub, videoUrl) {

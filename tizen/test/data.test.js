@@ -165,6 +165,20 @@ test('OpenSubtitles: search, login, download, limits', async () => {
   await assert.rejects(os.downloadOnline({ id: 999 }, 'v'), (e) => e.quota);
 });
 
+// The mock answers as the real API did: 50 subtitles of "Project Hail Mary", none of the film asked for.
+test('OpenSubtitles: a famous namesake does not win', async () => {
+  const H = 'x/Hail%20Mary%20(2026)%201080p%20WEB-DL%20[Dual%20Audio]%20[Hindi+Malayalam]%20x264.mkv', names = (l) => l.map((s) => s.release);
+  os.configure({ key: 'testkey123', base: M + '/api/v1' });
+  assert.deepEqual(names(await os.searchOnline(H, 'Hail Mary (2026)')), ['Hail Mary 2026 AAC WEB-DL h264 Esub Runtime 2:29:48']);
+  assert.deepEqual(names(await os.searchOnline('x/Something.Else.mkv', '', 'Hail Mary 2026')), ['Hail Mary 2026 AAC WEB-DL h264 Esub Runtime 2:29:48']);
+  const none = await os.searchOnline('x/Nail.Mary.2026.1080p.mkv', '');
+  assert.ok(none.length && none.every((s) => s.other === 'Project Hail Mary (2026)'));
+  assert.deepEqual(names(await os.searchOnline('x/Breaking.Bad.S01E05.720p.mkv', 'Breaking Bad')), ['Breaking.Bad.S01E05', 'Breaking.Bad.S01E05.forced']);
+  const q = { title: 'Hail Mary', year: 2026 };
+  assert.deepEqual([[['hail mary'], [], 2025], [['Hail Mary'], [], 2017], [['The Hail Mary'], [], 2026], [['Je vous salue'], ['Hail Mary'], 2026]].map((a) => os.titleScore(q, ...a)), [2, 0, 1, 1]);
+  assert.equal(os.plainTitle('WALL·E'), os.plainTitle('Wall-E')); assert.equal(os.plainTitle('Amélie'), 'amelie');
+});
+
 test('track names like a desktop player', () => {
   assert.equal(trackLabel({ type: 'TEXT', lang: 'eng', name: 'MoviesMod.org', codec: 'ASS' }), 'English · ASS');
   assert.equal(trackLabel({ type: 'TEXT', lang: 'eng', name: 'Full Subtitles', codec: 'SRT' }), 'English · Full Subtitles · SRT');
