@@ -3,15 +3,12 @@ package com.shaonirfan.samonline.tv.ui.screens.settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -23,15 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.window.Dialog
 import com.shaonirfan.samonline.tv.ui.components.PrimaryActionButton
+import com.shaonirfan.samonline.tv.ui.components.GeminiKeyDialog
 import com.shaonirfan.samonline.tv.ui.components.SecondaryActionButton
+import com.shaonirfan.samonline.tv.ui.components.TvTextField
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,6 +68,8 @@ fun SettingsScreen() {
     val focus = rememberFocusMemory("settings")
     val update by container.updates.state.collectAsStateWithLifecycle()
     var showAccount by remember { mutableStateOf(false) }
+    var showGemini by remember { mutableStateOf(false) }
+    var hasGeminiKey by remember { mutableStateOf(container.gemini.hasKey) }
     var accountUser by remember { mutableStateOf(container.settings.openSubtitlesUser) }
 
     LazyColumn(
@@ -137,6 +132,14 @@ fun SettingsScreen() {
             ) { if (os.isConfigured) showAccount = true }
         }
         item {
+            ActionRow(
+                "Subtitle explanation (Gemini)",
+                if (hasGeminiKey) "Key saved. While a video plays: Subtitles → Explain in Bangla / English"
+                else "Shows what difficult lines mean as a second subtitle. Press OK to add your Gemini API key",
+                Modifier.rememberFocus(focus, "gemini"),
+            ) { showGemini = true }
+        }
+        item {
             val built = if (index.builtAt > 0) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(index.builtAt)) else "never"
             ActionRow(
                 "Rebuild search index",
@@ -190,6 +193,13 @@ fun SettingsScreen() {
     }
     FocusRestoreEffect(focus)
 
+    if (showGemini) {
+        fun close() { showGemini = false; hasGeminiKey = container.gemini.hasKey }
+        GeminiKeyDialog(
+            onSaved = { Toast.makeText(context, "Key saved", Toast.LENGTH_LONG).show(); close() },
+            onDismiss = ::close,
+        )
+    }
     if (showAccount) {
         AccountDialog(
             initialUser = container.settings.openSubtitlesUser,
@@ -265,41 +275,6 @@ private fun AccountDialog(
         }
     }
     LaunchedEffect(Unit) { runCatching { userFocus.requestFocus() } }
-}
-
-@Composable
-private fun TvTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    password: Boolean = false,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = SamColors.TextMuted)
-        Spacer(Modifier.height(6.dp))
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
-                autoCorrectEnabled = false,
-                imeAction = ImeAction.Next,
-            ),
-            textStyle = MaterialTheme.typography.titleMedium.copy(color = SamColors.TextPrimary),
-            cursorBrush = SolidColor(SamColors.Accent),
-            modifier = modifier
-                .fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused }
-                .clip(RoundedCornerShape(8.dp))
-                .background(SamColors.SurfaceRaised)
-                .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        )
-    }
 }
 
 @Composable

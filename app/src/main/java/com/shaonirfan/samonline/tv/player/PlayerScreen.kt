@@ -78,6 +78,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.shaonirfan.samonline.tv.TestHooks
+import com.shaonirfan.samonline.tv.ui.components.GeminiKeyDialog
 import com.shaonirfan.samonline.tv.ui.components.LocalAppContainer
 import com.shaonirfan.samonline.tv.ui.components.PrimaryActionButton
 import com.shaonirfan.samonline.tv.ui.components.SecondaryActionButton
@@ -88,7 +89,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class PlayerDialog { NONE, SUBTITLES, AUDIO, SPEED, SERVER, ONLINE, SYNC }
+private enum class PlayerDialog { NONE, SUBTITLES, AUDIO, SPEED, SERVER, ONLINE, SYNC, GEMINI }
 
 private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -108,6 +109,7 @@ fun PlayerScreen(onExit: () -> Unit) {
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var dialog by remember { mutableStateOf(PlayerDialog.NONE) }
+    var explainLanguage by remember { mutableStateOf("") }
     var upNextSeconds by remember { mutableIntStateOf(-1) }
     var rootFocused by remember { mutableStateOf(false) }
     var upNextCancelled by remember { mutableStateOf(false) }
@@ -288,6 +290,23 @@ fun PlayerScreen(onExit: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
         )
 
+        if (controller.explain.items.isNotEmpty()) {
+            ExplanationOverlay(
+                items = controller.explain.items,
+                done = controller.explain.done,
+                positionMs = { controller.player.currentPosition },
+                withOriginal = { controller.textOff },
+                // Below the title while the controls are up.
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controlsVisible) 118.dp else 26.dp),
+            )
+        }
+        controller.explain.notice?.let { message ->
+            LaunchedEffect(message) {
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                controller.explain.notice = null
+            }
+        }
+
         if (controller.isBuffering && controller.error == null) {
             BufferingSpinner(Modifier.align(Alignment.Center))
         }
@@ -346,12 +365,27 @@ fun PlayerScreen(onExit: () -> Unit) {
                 val extras = buildList {
                     if (container.onlineSubtitles.isConfigured) add("Search online (English)…" to false)
                     if (controller.hasOnlineSubtitle) add("Subtitle sync…" to false)
+                    add("Explain in Bangla (Gemini)" to (controller.explain.language == "Bangla"))
+                    add("Explain in English (Gemini)" to (controller.explain.language == "English"))
+                    if (controller.explain.language.isNotEmpty()) add("Explanation off" to false)
                 }
                 TrackDialog(
                     title = "Subtitles",
                     options = tracks.map { it.label to it.selected } + extras,
                     onSelect = { i ->
+                        fun explain(language: String) {
+                            explainLanguage = language
+                            if (language.isNotEmpty() && !container.gemini.hasKey) {
+                                dialog = PlayerDialog.GEMINI
+                            } else {
+                                controller.explainIn(language)
+                                dialog = PlayerDialog.NONE
+                            }
+                        }
                         when (extras.getOrNull(i - tracks.size)?.first) {
+                            "Explain in Bangla (Gemini)" -> explain("Bangla")
+                            "Explain in English (Gemini)" -> explain("English")
+                            "Explanation off" -> explain("")
                             null -> { controller.selectText(controller.textOptions()[i]); dialog = PlayerDialog.NONE }
                             "Subtitle sync…" -> dialog = PlayerDialog.SYNC
                             else -> dialog = PlayerDialog.ONLINE
@@ -360,6 +394,10 @@ fun PlayerScreen(onExit: () -> Unit) {
                     onDismiss = { dialog = PlayerDialog.NONE },
                 )
             }
+            PlayerDialog.GEMINI -> GeminiKeyDialog(
+                onSaved = { dialog = PlayerDialog.NONE; controller.explainIn(explainLanguage) },
+                onDismiss = { dialog = PlayerDialog.NONE },
+            )
             PlayerDialog.ONLINE -> OnlineSubtitleDialog(
                 controller = controller,
                 repo = container.onlineSubtitles,
@@ -404,6 +442,11 @@ fun PlayerScreen(onExit: () -> Unit) {
         if (controller.isPlaying && TestHooks.pendingOnlineSubtitleSearch) {
             TestHooks.pendingOnlineSubtitleSearch = false
             dialog = PlayerDialog.ONLINE
+        }
+        // Test hook (explain:<cat>:<n>).
+        if (controller.isPlaying && TestHooks.pendingExplain) {
+            TestHooks.pendingExplain = false
+            if (container.gemini.hasKey) controller.explainIn("Bangla")
         }
     }
 
@@ -456,6 +499,9 @@ private fun ControlsOverlay(
                 item?.title.orEmpty(), style = MaterialTheme.typography.headlineSmall, color = Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            if (controller.explain.status.isNotEmpty()) {
+                Text(controller.explain.status, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            }
         }
 
         Column(

@@ -11,9 +11,10 @@ android {
     defaultConfig {
         applicationId = "com.shaonirfan.samonline.tv"
         minSdk = 23
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.3.2"
+        versionCode = 13
+        versionName = "1.4.0"
 
         // OpenSubtitles consumer key: injected by CI from the OPENSUBTITLES_API_KEY repository
         // secret (never committed). Empty in local builds = online subtitle search disabled.
@@ -114,6 +115,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // Compose for TV
     implementation("androidx.tv:tv-material:1.0.1")
@@ -123,6 +129,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
+
+    // QR code of the "paste your Gemini key" page
+    implementation("com.google.zxing:core:3.5.3")
 
     // Images, scraping, coroutines
     implementation("io.coil-kt:coil-compose:2.7.0")

@@ -41,6 +41,13 @@ The same app for Samsung Smart TVs from 2018 on lives in [`tizen/`](tizen/README
   for that video. "Subtitle sync" moves it ±0.5 to 2 s. Log in under Settings → Subtitles account for
   20 downloads a day (5 without). Needs the `OPENSUBTITLES_API_KEY` repository secret at build time,
   and normal internet on the TV.
+- **Subtitle explanation** (Gemini, `gemini-3.1-flash-lite`): Subtitles → "Explain in Bangla" or
+  "Explain in English" shows the simplified line and a short note at the top as a second subtitle.
+  It uses the video's English subtitle (downloaded one, then the folder's, then the best match on
+  OpenSubtitles) and sends the same prompts as the Subtitle Explainer web app, 15 lines at a time from
+  the scene on screen on. Finished lines are kept, and the whole file is saved as
+  `Download/SAM Online TV/<video>_explained.bn.srt` (or `.en.srt`). Each person adds their own API key
+  under Settings → Subtitle explanation, by QR code from a phone; it is never part of the app or repo.
 - **Instant, offline-capable browsing**: every folder listing the app or the search crawl fetches
   is saved on the device. Grids, series pages and seasons open from the saved copy at once and
   refresh in the background; if the servers are unreachable, saved folders stay browsable.

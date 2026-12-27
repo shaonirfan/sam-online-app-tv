@@ -31,6 +31,10 @@ class AppContainer(context: Context) {
         userAgent = USER_AGENT,
     )
 
+    val explain = com.shaonirfan.samonline.tv.data.explain.ExplainStore(app)
+    /** Replaced by the on-device test, which talks to tools/mock_gemini.py. */
+    var gemini = com.shaonirfan.samonline.tv.data.explain.Gemini({ settings.geminiKey })
+
     companion object {
         /** OpenSubtitles asks for "AppName vX.Y" (the consumer name). */
         val USER_AGENT = "SAMOnlineTV v${BuildConfig.VERSION_NAME}"

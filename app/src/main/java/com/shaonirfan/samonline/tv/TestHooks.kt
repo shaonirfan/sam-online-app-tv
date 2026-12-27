@@ -30,8 +30,10 @@ object TestLog {
  *   title:<categoryId>:<n>    details page of the n-th title (0-based) in that category's Home row
  *   play:<categoryId>:<n>     start playing that title (resume point / first episode)
  *   subs:<categoryId>:<n>     play it and run an online (OpenSubtitles) subtitle search
+ *   explain:<categoryId>:<n>  play it and explain its subtitle in Bangla (needs a stored Gemini key)
  *
- * Extras `--es os_user <name> --es os_pass <password>` store the OpenSubtitles login.
+ * Extras `--es os_user <name> --es os_pass <password>` store the OpenSubtitles login;
+ * `--es gemini_key <key>` stores the Gemini key.
  *
  * Navigation only; nothing here changes data, so it is safe to leave in release builds.
  */
@@ -43,4 +45,8 @@ object TestHooks {
     /** `subs:<categoryId>:<n>`: play the title, then open "Search online (English)" by itself. */
     @Volatile
     var pendingOnlineSubtitleSearch: Boolean = false
+
+    /** `explain:<categoryId>:<n>`: play the title, then switch on the Bangla explanation. */
+    @Volatile
+    var pendingExplain: Boolean = false
 }

@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
     /** `--es os_user/os_pass`: set the OpenSubtitles login without typing it with the remote. */
     private fun applyAccountExtras(intent: Intent?) {
+        intent?.getStringExtra("gemini_key")?.let { container.settings.geminiKey = it }
         val user = intent?.getStringExtra("os_user") ?: return
         container.settings.openSubtitlesUser = user
         intent.getStringExtra("os_pass")?.let { container.settings.openSubtitlesPassword = it }
@@ -106,14 +107,14 @@ class MainActivity : ComponentActivity() {
                 true
             }
             "category" -> Servers.byId(arg)?.let { nav.navigate(Routes.folder(it.url, it.name, null)); true } ?: false
-            "title", "play", "subs" -> {
+            "title", "play", "subs", "explain" -> {
                 val category = Servers.byId(arg)
                 val item = category?.let { container.catalog.categoryRow(it).getOrNull(index) }
                 when {
                     item == null -> false
                     kind == "title" -> { nav.openItem(item); true }
                     else -> container.playback.resolve(item).getOrNull()
-                        ?.also { if (kind == "subs") TestHooks.pendingOnlineSubtitleSearch = true }
+                        ?.also { if (kind == "subs") TestHooks.pendingOnlineSubtitleSearch = true; if (kind == "explain") TestHooks.pendingExplain = true }
                         ?.let { nav.play(it.queue, it.index, it.positionMs); true } ?: false
                 }
             }

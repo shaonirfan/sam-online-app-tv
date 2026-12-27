@@ -73,6 +73,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("os_pass", "").orEmpty()
         set(value) = prefs.edit().putString("os_pass", value).apply()
 
+    /** The person's own Gemini key (subtitle explanations). Kept on the device, never in the app or the repo. */
+    var geminiKey: String
+        get() = prefs.getString("gemini_key", "").orEmpty()
+        set(value) = prefs.edit().putString("gemini_key", value.trim()).apply()
+
     /** Last chosen playback speed / subtitle language survive between sessions. */
     var playbackSpeed: Float
         get() = prefs.getFloat("speed", 1f)

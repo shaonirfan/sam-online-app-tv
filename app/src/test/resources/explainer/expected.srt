@@ -1,0 +1,284 @@
+1
+00:00:01,000 --> 00:00:03,500
+Hey, "break a leg" tonight!
+<font color="#fbbf24"><i>💡 সহজ 1</i>
+<i>📝 ব্যাখ্যা "1"</i></font>
+
+2
+00:00:04,000 --> 00:00:06,000
+<i>- That's a piece of cake.</i>
+- Café / bar \ whatever
+<font color="#fbbf24"><i>💡 <i>- That's a piece of cake.</i>
+- Café / bar \ whatever</i>
+<i>📝 N/A</i></font>
+
+3
+00:00:07,000 --> 00:00:09,000
+No number here
+<font color="#fbbf24"><i>💡 সহজ 3</i>
+<i>📝 ব্যাখ্যা "3"</i></font>
+
+4
+00:01:00,000 --> 00:01:02,000
+You	kidding? 😀
+<font color="#fbbf24"><i>💡 You	kidding? 😀</i>
+<i>📝 N/A</i></font>
+
+5
+00:01:03,000 --> 00:01:04,000
+
+<font color="#fbbf24"><i>💡 সহজ 6</i>
+<i>📝 ব্যাখ্যা "6"</i></font>
+
+6
+00:07:10,000 --> 00:07:12,000
+Line number 7
+<font color="#fbbf24"><i>💡 Line number 7</i>
+<i>📝 N/A</i></font>
+
+7
+00:08:10,000 --> 00:08:12,000
+Line number 8
+<font color="#fbbf24"><i>💡 সহজ 8</i>
+<i>📝 ব্যাখ্যা "8"</i></font>
+
+8
+00:09:10,000 --> 00:09:12,000
+Line number 9
+<font color="#fbbf24"><i>💡 Line number 9</i>
+<i>📝 N/A</i></font>
+
+9
+00:10:10,000 --> 00:10:12,000
+Line number 10
+<font color="#fbbf24"><i>💡 সহজ 10</i>
+<i>📝 ব্যাখ্যা "10"</i></font>
+
+10
+00:11:10,000 --> 00:11:12,000
+Line number 11
+<font color="#fbbf24"><i>💡 Line number 11</i>
+<i>📝 N/A</i></font>
+
+11
+00:12:10,000 --> 00:12:12,000
+Line number 12
+<font color="#fbbf24"><i>💡 সহজ 12</i>
+<i>📝 ব্যাখ্যা "12"</i></font>
+
+12
+00:13:10,000 --> 00:13:12,000
+Line number 13
+<font color="#fbbf24"><i>💡 Line number 13</i>
+<i>📝 N/A</i></font>
+
+13
+00:14:10,000 --> 00:14:12,000
+Line number 14
+<font color="#fbbf24"><i>💡 সহজ 14</i>
+<i>📝 ব্যাখ্যা "14"</i></font>
+
+14
+00:15:10,000 --> 00:15:12,000
+Line number 15
+<font color="#fbbf24"><i>💡 Line number 15</i>
+<i>📝 N/A</i></font>
+
+15
+00:16:10,000 --> 00:16:12,000
+Line number 16
+<font color="#fbbf24"><i>💡 সহজ 16</i>
+<i>📝 ব্যাখ্যা "16"</i></font>
+
+16
+00:17:10,000 --> 00:17:12,000
+Line number 17
+<font color="#fbbf24"><i>💡 Line number 17</i>
+<i>📝 N/A</i></font>
+
+17
+00:18:10,000 --> 00:18:12,000
+Line number 18
+<font color="#fbbf24"><i>💡 সহজ 18</i>
+<i>📝 ব্যাখ্যা "18"</i></font>
+
+18
+00:19:10,000 --> 00:19:12,000
+Line number 19
+<font color="#fbbf24"><i>💡 Line number 19</i>
+<i>📝 N/A</i></font>
+
+19
+00:20:10,000 --> 00:20:12,000
+Line number 20
+<font color="#fbbf24"><i>💡 সহজ 20</i>
+<i>📝 ব্যাখ্যা "20"</i></font>
+
+20
+00:21:10,000 --> 00:21:12,000
+Line number 21
+<font color="#fbbf24"><i>💡 Line number 21</i>
+<i>📝 N/A</i></font>
+
+21
+00:22:10,000 --> 00:22:12,000
+Line number 22
+<font color="#fbbf24"><i>💡 সহজ 22</i>
+<i>📝 ব্যাখ্যা "22"</i></font>
+
+22
+00:23:10,000 --> 00:23:12,000
+Line number 23
+<font color="#fbbf24"><i>💡 Line number 23</i>
+<i>📝 N/A</i></font>
+
+23
+00:24:10,000 --> 00:24:12,000
+Line number 24
+<font color="#fbbf24"><i>💡 সহজ 24</i>
+<i>📝 ব্যাখ্যা "24"</i></font>
+
+24
+00:25:10,000 --> 00:25:12,000
+Line number 25
+<font color="#fbbf24"><i>💡 Line number 25</i>
+<i>📝 N/A</i></font>
+
+25
+00:26:10,000 --> 00:26:12,000
+Line number 26
+<font color="#fbbf24"><i>💡 সহজ 26</i>
+<i>📝 ব্যাখ্যা "26"</i></font>
+
+26
+00:27:10,000 --> 00:27:12,000
+Line number 27
+<font color="#fbbf24"><i>💡 Line number 27</i>
+<i>📝 N/A</i></font>
+
+27
+00:28:10,000 --> 00:28:12,000
+Line number 28
+<font color="#fbbf24"><i>💡 সহজ 28</i>
+<i>📝 ব্যাখ্যা "28"</i></font>
+
+28
+00:29:10,000 --> 00:29:12,000
+Line number 29
+<font color="#fbbf24"><i>💡 Line number 29</i>
+<i>📝 N/A</i></font>
+
+29
+00:30:10,000 --> 00:30:12,000
+Line number 30
+<font color="#fbbf24"><i>💡 সহজ 30</i>
+<i>📝 ব্যাখ্যা "30"</i></font>
+
+30
+00:31:10,000 --> 00:31:12,000
+Line number 31
+<font color="#fbbf24"><i>💡 Line number 31</i>
+<i>📝 N/A</i></font>
+
+31
+00:32:10,000 --> 00:32:12,000
+Line number 32
+<font color="#fbbf24"><i>💡 সহজ 32</i>
+<i>📝 ব্যাখ্যা "32"</i></font>
+
+32
+00:33:10,000 --> 00:33:12,000
+Line number 33
+<font color="#fbbf24"><i>💡 Line number 33</i>
+<i>📝 N/A</i></font>
+
+33
+00:34:10,000 --> 00:34:12,000
+Line number 34
+<font color="#fbbf24"><i>💡 সহজ 34</i>
+<i>📝 ব্যাখ্যা "34"</i></font>
+
+34
+00:35:10,000 --> 00:35:12,000
+Line number 35
+<font color="#fbbf24"><i>💡 Line number 35</i>
+<i>📝 N/A</i></font>
+
+35
+00:36:10,000 --> 00:36:12,000
+Line number 36
+<font color="#fbbf24"><i>💡 সহজ 36</i>
+<i>📝 ব্যাখ্যা "36"</i></font>
+
+36
+00:37:10,000 --> 00:37:12,000
+Line number 37
+<font color="#fbbf24"><i>💡 Line number 37</i>
+<i>📝 N/A</i></font>
+
+37
+00:38:10,000 --> 00:38:12,000
+Line number 38
+<font color="#fbbf24"><i>💡 সহজ 38</i>
+<i>📝 ব্যাখ্যা "38"</i></font>
+
+38
+00:39:10,000 --> 00:39:12,000
+Line number 39
+<font color="#fbbf24"><i>💡 Line number 39</i>
+<i>📝 N/A</i></font>
+
+39
+00:40:10,000 --> 00:40:12,000
+Line number 40
+<font color="#fbbf24"><i>💡 সহজ 40</i>
+<i>📝 ব্যাখ্যা "40"</i></font>
+
+40
+00:41:10,000 --> 00:41:12,000
+Line number 41
+<font color="#fbbf24"><i>💡 Line number 41</i>
+<i>📝 N/A</i></font>
+
+41
+00:42:10,000 --> 00:42:12,000
+Line number 42
+<font color="#fbbf24"><i>💡 সহজ 42</i>
+<i>📝 ব্যাখ্যা "42"</i></font>
+
+42
+00:43:10,000 --> 00:43:12,000
+Line number 43
+<font color="#fbbf24"><i>💡 Line number 43</i>
+<i>📝 N/A</i></font>
+
+43
+00:44:10,000 --> 00:44:12,000
+Line number 44
+<font color="#fbbf24"><i>💡 সহজ 44</i>
+<i>📝 ব্যাখ্যা "44"</i></font>
+
+44
+00:45:10,000 --> 00:45:12,000
+Line number 45
+<font color="#fbbf24"><i>💡 Line number 45</i>
+<i>📝 N/A</i></font>
+
+45
+00:46:10,000 --> 00:46:12,000
+Line number 46
+<font color="#fbbf24"><i>💡 সহজ 46</i>
+<i>📝 ব্যাখ্যা "46"</i></font>
+
+46
+00:47:10,000 --> 00:47:12,000
+Line number 47
+<font color="#fbbf24"><i>💡 Line number 47</i>
+<i>📝 N/A</i></font>
+
+47
+00:48:10,000 --> 00:48:12,000
+Line number 48
+<font color="#fbbf24"><i>💡 সহজ 48</i>
+<i>📝 ব্যাখ্যা "48"</i></font>
+

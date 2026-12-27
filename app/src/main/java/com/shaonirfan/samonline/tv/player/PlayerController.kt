@@ -115,6 +115,9 @@ class PlayerController(
     private var locating = false
     private var tickerJob: Job? = null
 
+    /** The second subtitle: Gemini's explanation of the English lines. */
+    val explain = ExplainSession(container, scope, { player.currentPosition.coerceAtLeast(0L) }, { attachOnlineSubtitle(false) })
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
@@ -225,6 +228,7 @@ class PlayerController(
         loadJob?.cancel()
         seekJob?.cancel()
         locating = false
+        explain.stop()
         indexless = null
         versions = emptyList()
         loadJob = scope.launch {
@@ -241,6 +245,7 @@ class PlayerController(
             // Side-load matching .srt / .vtt files from the video's folder (4 s budget).
             folderSubs = if (item.url.startsWith("http")) SubtitleFinder.find(item.url) else emptyList()
             prepare(item, startPositionMs)
+            explain.open(item, folderSubs)
         }
     }
 
@@ -291,7 +296,7 @@ class PlayerController(
      * Re-prepares the current video with the newly downloaded online subtitle selected,
      * at the same position (a 1-2 s rebuffer).
      */
-    fun attachOnlineSubtitle() {
+    fun attachOnlineSubtitle(explainAgain: Boolean = true) {
         val item = current ?: return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val wasPlaying = player.playWhenReady
@@ -301,7 +306,16 @@ class PlayerController(
             .setPreferredTextLanguages("en")
             .build()
         prepare(item, pos, wasPlaying)
+        if (explainAgain) explain.restart(item, folderSubs)
     }
+
+    /** "Bangla", "English" or "" to switch the explanation off. */
+    fun explainIn(language: String) {
+        current?.let { explain.choose(it, folderSubs, language) }
+    }
+
+    val textOff: Boolean
+        get() = player.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
 
     /** Goes on at the same place from another server's copy; returns what to tell the person if it can't. */
     suspend fun switchTo(v: Version): String? {
@@ -441,6 +455,7 @@ class PlayerController(
     fun release() {
         saveProgress()
         tickerJob?.cancel()
+        explain.stop()
         loadJob?.cancel()
         player.removeListener(listener)
         player.release()
