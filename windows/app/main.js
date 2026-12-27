@@ -129,7 +129,7 @@ Object.assign(app, {
   },
   shortcuts() {
     const t = (rows) => h('dl', rows.flatMap(([k, d]) => [h('dt', k.split(' ').map((x) => h('kbd', x))), h('dd', d)]));
-    const d = dialog('Keyboard shortcuts', h('div.keys', [h('div', [h('h3', 'Player'), t([['Space', 'Play or pause'], ['← →', 'Jump back or forward'], ['Shift+← Shift+→', 'Jump one minute'], ['↑ ↓', 'Volume'], ['0 9', 'Go to 0% … 90%'], ['F', 'Full screen'], ['M', 'Mute'], ['N P', 'Next, previous episode'], ['L', 'Playlist'], ['[ ]', 'Slower, faster'], ['\\', 'Normal speed']])]), h('div', [h('h3', 'More in the player'), t([['C', 'Subtitle settings'], ['V', 'Subtitles on or off'], ['Z X', 'Subtitles earlier, later'], ['A', 'Audio settings'], [', .', 'One frame back, forward'], ['S', 'Save a picture'], ['R', 'Repeat a section'], ['I', 'Playback information'], ['T', 'Keep on top']]), h('h3', 'Library'), t([['Ctrl+F', 'Search'], ['Alt+← Alt+→', 'Back, forward'], ['F5', 'Refresh'], ['F11', 'Full screen']])])]), [button('Close', null, () => d.close(), 'primary')]);
+    const d = dialog('Keyboard shortcuts', h('div.keys', [h('div', [h('h3', 'Player'), t([['Space', 'Play or pause'], ['← →', 'Jump back or forward'], ['Shift+← Shift+→', 'Jump one minute'], ['↑ ↓', 'Volume'], ['0 9', 'Go to 0% … 90%'], ['Enter F', 'Full screen'], ['M', 'Mute'], ['N P', 'Next, previous episode'], ['L', 'Playlist'], ['[ ]', 'Slower, faster'], ['\\', 'Normal speed']])]), h('div', [h('h3', 'More in the player'), t([['C', 'Subtitle settings'], ['V', 'Subtitles on or off'], ['Z X', 'Subtitles earlier, later'], ['A', 'Audio settings'], [', .', 'One frame back, forward'], ['S', 'Save a picture'], ['R', 'Repeat a section'], ['I', 'Playback information'], ['T', 'Keep on top']]), h('h3', 'Library'), t([['Ctrl+F', 'Search'], ['Alt+← Alt+→', 'Back, forward'], ['F5', 'Refresh'], ['F11', 'Full screen']])])]), [button('Close', null, () => d.close(), 'primary')]);
   },
 });
 let potOff = null;
@@ -193,7 +193,7 @@ onState((s) => {
 });
 
 // ------------------------------------------------------------------ start
-sam.onFullscreen((on) => { app.full = on; root.classList.toggle('full', on); if (player) player.paint(); });
+sam.onFullscreen((on) => { app.full = on; root.classList.toggle('full', on); if (player) player.screen(); });
 sam.onTheme((dark) => root.classList.toggle('light', !dark));
 sam.onClosing(() => { if (player) player.save(); });
 let awake = false;

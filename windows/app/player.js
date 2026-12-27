@@ -50,7 +50,7 @@ export class Player {
     const t = (text, title, go) => h('button.tb', { title, onclick: go }, text);
     this.speedB = t('1×', 'Speed ([ and ])', () => this.speedMenu(this.speedB)); this.serverB = b('server', 'Other versions of this video', () => this.versionMenu(this.serverB));
     this.ccB = b('cc', 'Subtitles (C)', () => this.panel('subs')); this.audioB = b('audio', 'Audio (A)', () => this.panel('audio')); this.adjB = b('adjust', 'Picture', () => this.panel('picture')); this.listB = b('queue', 'Playlist (L)', () => this.panel('list'));
-    this.potB = b('external', 'Continue in PotPlayer', () => this.hand()); this.fullB = b('full', 'Full screen (F)', () => sam.window('fullscreen'));
+    this.potB = b('external', 'Continue in PotPlayer', () => this.hand()); this.fullB = b('full', 'Full screen (Enter)', () => sam.window('fullscreen'));
     this.bottom = h('footer.pbottom', [this.bar, h('div.pctl', [this.playB, this.prevB, this.nextB, this.volB, this.vol, this.time, h('span.grow'), this.speedB, this.serverB, this.ccB, this.audioB, this.adjB, this.listB, this.potB, this.fullB])]);
     this.side = h('aside.side', { hidden: true }); this.osd = h('div.osd'); this.spin = h('div.pwait', h('i.spin')); this.err = h('div.perr', { hidden: true }); this.upnext = h('div.upnext', { hidden: true }); this.stat = h('pre.stats', { hidden: true });
     this.stage = h('div.stage');
@@ -71,10 +71,10 @@ export class Player {
     this.bar.addEventListener('pointerdown', (e) => { if (e.button || !this.engine.started) return; this.bar.setPointerCapture(e.pointerId); this.drag = at(e) * this.engine.duration; this.paintTime(); });
     this.bar.addEventListener('pointerup', () => { if (this.drag == null) return; const to = this.drag; this.drag = null; this.seek(to); });
     let last = [0, 0], single = 0;
-    this.el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - last[0]) + Math.abs(e.clientY - last[1]) > 2) { last = [e.clientX, e.clientY]; this.shownAt = Date.now(); this.near(e.clientY < 72 ? 'top' : e.clientY > innerHeight - 110 ? 'bottom' : null); } });
-    document.documentElement.addEventListener('pointerleave', this.pl = () => this.near(null));
+    this.el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - last[0]) + Math.abs(e.clientY - last[1]) > 2) { last = [e.clientX, e.clientY]; this.shownAt = Date.now(); if (app.full) this.near(e.clientY < 72 ? 'top' : e.clientY > innerHeight - 110 ? 'bottom' : null); else this.wake(); } });
+    document.documentElement.addEventListener('pointerleave', this.pl = () => { if (app.full) this.near(null); });
     // With the keyboard (Tab) the bar comes too. A clicked button lets go, or it would keep a ring around it.
-    this.el.addEventListener('focusin', (e) => { const b = e.target.closest('.ptop,.pbottom'); if (b && e.target.matches(':focus-visible')) { this.shownAt = Date.now(); this.near(b === this.top ? 'top' : 'bottom'); } });
+    this.el.addEventListener('focusin', (e) => { const b = e.target.closest('.ptop,.pbottom'); if (b && e.target.matches(':focus-visible')) { this.shownAt = Date.now(); if (app.full) this.near(b === this.top ? 'top' : 'bottom'); else this.wake(); } });
     this.el.addEventListener('click', (e) => { const b = e.target.closest('.ptop button,.pbottom button'); if (b && e.detail) b.blur(); });
     this.stage.addEventListener('click', (e) => { if (menuOpen() || this.skipClick) return; if (!this.side.hidden) { this.panel(null); return; } clearTimeout(single); if (e.detail < 2) single = setTimeout(() => this.toggle(), 220); });
     document.addEventListener('pointerdown', this.pd = () => { this.skipClick = menuOpen(); }, true);
@@ -83,18 +83,22 @@ export class Player {
     this.el.addEventListener('wheel', (e) => { if (e.target.closest('.side')) return; this.volume(pref.volume + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
   }
 
-  /** Each bar is there only while the pointer is at its edge; everything else just shows a line of text. */
-  near(edge) {
-    if (this.drag != null || (!edge && this.held)) return;
+  /** In a window both bars come with any movement, pause or jump, and leave when the pointer rests. */
+  wake() { this.shownAt = Date.now(); if (!app.full) this.near('both'); }
+  /** Entering or leaving full screen. */
+  screen() { this.drag = null; if (app.full) { this.edge = this.edge || 'both'; this.near(null, true); } else this.wake(); this.paint(); }
+  /** In full screen each bar is there only while the pointer is at its edge; the rest just shows a line of text. */
+  near(edge, now) {
+    if (this.drag != null || (!edge && this.held && !now)) return;
     if (edge === this.edge) return;
     this.edge = edge;
-    this.el.classList.toggle('top', edge === 'top'); this.el.classList.toggle('bottom', edge === 'bottom');
+    this.el.classList.toggle('top', edge === 'top' || edge === 'both'); this.el.classList.toggle('bottom', edge === 'bottom' || edge === 'both');
     this.raise();
     if (edge) this.paint();
   }
   /** A menu or panel is open: what it was opened from stays. */
   get held() { return !this.side.hidden || menuOpen() || !!document.querySelector('dialog'); }
-  raise() { const up = this.edge === 'bottom' && pref.subPos > 82; if (up !== this.up) { this.up = up; set('sub-pos', up ? 82 : pref.subPos); } }
+  raise() { const up = (this.edge === 'bottom' || this.edge === 'both') && pref.subPos > 82; if (up !== this.up) { this.up = up; set('sub-pos', up ? 82 : pref.subPos); } }
   say(text, ms) { this.osd.textContent = text; this.osd.classList.add('on'); clearTimeout(this.osdT); this.osdT = setTimeout(() => this.osd.classList.remove('on'), ms || 1500); }
   /** "13:45 / 2:29:48" */
   where() { const d = this.engine.duration; return clock(this.engine.time) + (d ? ' / ' + clock(d) : ''); }
@@ -112,7 +116,7 @@ export class Player {
     const gen = this.gen = (this.gen || 0) + 1;
     Object.assign(this, { index: i, picked: false, offset: 0, folder: [], added: {}, online: null, drag: null, openedAt: Date.now(), start: start || 0, over: false, error: null });
     this.err.hidden = this.upnext.hidden = true; clearInterval(this.count);
-    this.wait(true);
+    this.wait(true); this.wake();
     const it = this.item, dir = it.parentUrl || it.url.replace(/[^/]*$/, '');
     try { this.versions = versionsOf(dir, decode(lastSegment(dir))); } catch (e) { this.versions = []; }
     this.marks.replaceChildren();
@@ -138,6 +142,7 @@ export class Player {
     this.over = true;
     this.save(true);
     if (this.index >= this.queue.length - 1) { this.exit(); return; }
+    this.wake();
     if (!store.settings.autoplayNext) { this.paint(); this.say('Finished. Press Space to watch it again, N for the next episode', 8000); return; }
     let s = 8;
     const c = h('span', 'Next episode in 8');
@@ -151,7 +156,7 @@ export class Player {
     const at = this.readyGen === this.gen ? this.engine.time : this.start;
     app.lastError = code + ', ' + decode(lastSegment(this.item.url));
     this.save();
-    this.error = code; this.openedAt = 0; this.wait(false); this.panel(null);
+    this.error = code; this.openedAt = 0; this.wait(false); this.panel(null); this.wake();
     const others = this.versions.filter((v) => !this.item.url.startsWith(v.url));
     this.err.replaceChildren(h('h2', "This video didn't play"), h('p', explain(code)), h('div.dbtns', [button('Back', null, () => this.exit()), app.pot.path && button('Open in PotPlayer', 'external', () => this.hand()), others.length && button('Other version', 'server', (e) => this.versionMenu(e.currentTarget)), button('Try again', 'refresh', () => this.load(this.index, at), 'primary')].filter(Boolean)));
     this.err.hidden = false;
@@ -173,11 +178,11 @@ export class Player {
     if (!this.stat.hidden && n % 5 === 0) this.paintStats();
     // A pointer left lying still goes away, and on a playing video so does the bar under it.
     const rest = Date.now() - this.shownAt, quietly = e.playing && this.drag == null && !this.held;
-    if (this.edge && quietly && rest > 5000) this.near(null);
+    if (this.edge && quietly && rest > (app.full ? 5000 : 2600) && (app.full || (!this.bottom.matches(':hover') && !this.top.matches(':hover')))) this.near(null);
     this.el.classList.toggle('idle', quietly && !this.edge && rest > 2600);
   }
   changed(name) {
-    if (name === 'pause') { this.save(); }
+    if (name === 'pause') { this.save(); if (this.engine.p.pause) this.wake(); }
     if (name === 'duration' || name === 'chapter-list') this.chapters();
     if (name === 'track-list' && !this.side.hidden && (this.open === 'subs' || this.open === 'audio')) this.paintPanel();
     if (name !== 'demuxer-cache-time' && name !== 'cache-buffering-state') this.paint();
@@ -185,7 +190,7 @@ export class Player {
 
   // ---------------------------------------------------------------- actions
   toggle() { if (this.over) { this.load(this.index, 0); return; } if (this.readyGen !== this.gen || this.error) return; this.engine.pause(this.engine.playing); this.say((this.engine.playing ? 'Play   ' : 'Pause   ') + this.where()); }
-  seek(ms) { const d = this.engine.duration; if (this.readyGen !== this.gen || this.over || this.error) return; this.engine.seek(Math.max(0, d ? Math.min(ms, d - 1000) : ms)); this.say(this.where()); this.paintTime(); }
+  seek(ms) { const d = this.engine.duration; if (this.readyGen !== this.gen || this.over || this.error) return; this.engine.seek(Math.max(0, d ? Math.min(ms, d - 1000) : ms)); this.wake(); this.say(this.where()); this.paintTime(); }
   jump(s) { if (this.readyGen !== this.gen) return; this.seek(this.engine.time + s * 1000); this.say((s > 0 ? '+' : '−') + Math.abs(s) + ' s   ' + this.where()); }
   go(d) { const i = this.index + d; if (i < 0 || i >= this.queue.length) return; const p = store.progressFor(this.queue[i].url); this.load(i, store.inProgress(p) ? p.pos : 0); if (this.open === 'list') this.paintPanel(); }
   volume(v, quietly) { pref.volume = Math.max(0, Math.min(130, Math.round(v))); pref.mute = false; savePref(); set('volume', pref.volume); set('mute', false); this.paint(); if (!quietly) this.say('Volume ' + pref.volume + '%'); }
@@ -254,9 +259,9 @@ export class Player {
   versionMenu(at) { menu(at, this.versions.map((v) => ({ label: v.label.replace(/ · /g, ', '), checked: this.item.url.startsWith(v.url), go: () => { if (!this.item.url.startsWith(v.url)) this.switchTo(v); } }))); }
   menu(at) {
     menu(at, [{ label: this.engine.playing ? 'Pause' : 'Play', note: 'Space', go: () => this.toggle() }, this.queue.length > 1 && { label: 'Next episode', note: 'N', disabled: this.index >= this.queue.length - 1, go: () => this.go(1) }, '-', { label: 'Subtitles', note: 'C', go: () => this.panel('subs') }, { label: 'Audio', note: 'A', go: () => this.panel('audio') }, { label: 'Picture', go: () => this.panel('picture') }, this.queue.length > 1 && { label: 'Playlist', note: 'L', go: () => this.panel('list') }, '-',
-      { label: 'Save a picture of this frame', note: 'S', go: () => this.shot() }, { label: 'Repeat a section', note: 'R', go: () => this.loop() }, { label: 'Playback information', note: 'I', go: () => this.stats() }, { label: this.pinned ? 'Stop keeping on top' : 'Keep on top', note: 'T', go: () => this.pin() }, '-', app.pot.path && { label: 'Continue in PotPlayer', go: () => this.hand() }, { label: 'Copy link', go: () => app.copy(this.item.url) }, { label: 'Keyboard shortcuts', note: 'F1', go: () => app.shortcuts() }, { label: 'Full screen', note: 'F', go: () => sam.window('fullscreen') }]);
+      { label: 'Save a picture of this frame', note: 'S', go: () => this.shot() }, { label: 'Repeat a section', note: 'R', go: () => this.loop() }, { label: 'Playback information', note: 'I', go: () => this.stats() }, { label: this.pinned ? 'Stop keeping on top' : 'Keep on top', note: 'T', go: () => this.pin() }, '-', app.pot.path && { label: 'Continue in PotPlayer', go: () => this.hand() }, { label: 'Copy link', go: () => app.copy(this.item.url) }, { label: 'Keyboard shortcuts', note: 'F1', go: () => app.shortcuts() }, { label: 'Full screen', note: 'Enter', go: () => sam.window('fullscreen') }]);
   }
-  panel(name) { this.open = name && this.open !== name ? name : null; this.side.hidden = !this.open; if (this.open) this.paintPanel(); this.paint(); }
+  panel(name) { this.open = name && this.open !== name ? name : null; this.side.hidden = !this.open; if (this.open) { this.paintPanel(); this.wake(); } this.paint(); }
   paintPanel() {
     const top = this.side.scrollTop, head = (t) => h('header', [h('h2', t), iconButton('close', 'Close', () => this.panel(null), 'small')]);
     const choice = (label, on, go, note) => h('button.opt' + (on ? '.on' : ''), { onclick: go, title: label }, [h('span.radio'), h('span', label), note && h('small', note)]);
@@ -352,10 +357,11 @@ export class Player {
     if (e.ctrlKey || e.metaKey) return false;
     const skip = store.settings.skip || 10, inList = e.target.closest && e.target.closest('.side,.upnext,.perr'), range = e.target.matches && e.target.matches('input[type=range]');
     if (inList && /^(Enter| |Tab|ArrowUp|ArrowDown)$/.test(e.key)) return false;
+    if (e.key === 'Enter' && e.target.closest && e.target.closest('button')) return false; // a button chosen with Tab
     if (range && /^Arrow/.test(e.key) && e.target !== this.vol) return false;
     const go = {
       ' ': () => this.toggle(), k: () => this.toggle(), MediaPlayPause: () => this.toggle(), ArrowLeft: () => this.jump(e.shiftKey ? -60 : -skip), ArrowRight: () => this.jump(e.shiftKey ? 60 : skip), ArrowUp: () => this.volume(pref.volume + 5), ArrowDown: () => this.volume(pref.volume - 5),
-      m: () => this.mute(), f: () => sam.window('fullscreen'), n: () => this.go(1), p: () => this.go(-1), MediaTrackNext: () => this.go(1), MediaTrackPrevious: () => this.go(-1), c: () => this.panel('subs'), a: () => this.panel('audio'), l: () => this.panel('list'), v: () => this.pick(this.engine.tracks('sub').some((t) => t.selected) ? null : this.sub || (this.subList()[0] || {}).src || null, true),
+      m: () => this.mute(), f: () => sam.window('fullscreen'), Enter: () => sam.window('fullscreen'), n: () => this.go(1), p: () => this.go(-1), MediaTrackNext: () => this.go(1), MediaTrackPrevious: () => this.go(-1), c: () => this.panel('subs'), a: () => this.panel('audio'), l: () => this.panel('list'), v: () => this.pick(this.engine.tracks('sub').some((t) => t.selected) ? null : this.sub || (this.subList()[0] || {}).src || null, true),
       '[': () => this.speed((this.engine.p.speed || 1) - 0.1), ']': () => this.speed((this.engine.p.speed || 1) + 0.1), '\\': () => this.speed(1), z: () => this.delay(-100), x: () => this.delay(100), ',': () => this.step(-1), '.': () => this.step(1), s: () => this.shot(), r: () => this.loop(), i: () => this.stats(), t: () => this.pin(),
       Home: () => this.seek(0), End: () => this.seek(this.engine.duration - 10000), Backspace: () => this.exit(),
       Escape: () => { if (this.open) this.panel(null); else if (app.full) sam.window('fullscreen', false); else this.exit(); },
