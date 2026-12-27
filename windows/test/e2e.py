@@ -71,7 +71,9 @@ class U(http.server.SimpleHTTPRequestHandler):  # stands in for GitHub
 hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), U); threading.Thread(target=hub.serve_forever, daemon=True).start()
 HUB = f"http://127.0.0.1:{hub.server_port}"
 
-env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats}), SAM_DATA=str(TMP / "data"), SAM_UPDATE_API=HUB + "/releases")
+import socket; so = socket.socket(); so.bind(("127.0.0.1", 0)); GEM = so.getsockname()[1]; so.close()
+gem = subprocess.Popen([sys.executable, str(ROOT.parent / "tools/mock_gemini.py"), str(GEM), str(TMP)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(gem.kill)
+env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats, "gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}}), SAM_DATA=str(TMP / "data"), SAM_UPDATE_API=HUB + "/releases")
 if not WIN or os.environ.get("CI"): env["SAM_MPV_ARGS"] = "--ao=null" + ("" if WIN else " --vo=x11")
 if not WIN:  # a window manager and see-through windows for the virtual screen
     for c in (["openbox"], ["picom", "--backend", "xrender"]):
@@ -131,6 +133,12 @@ try:
         key("a"); nap(300); grab("11-audio"); check("audio panel", "Hindi" in text(".side .opt") and "English" in text(".side .opt") and "DTS" in text(".side .opt"), text(".side")); click(".side .opt", 1); nap(600); check("audio switched", prop("aid") == 2, prop("aid"))
         click(".side .check input"); nap(500); check("even loudness", "dynaudnorm" in json.dumps(prop("af")), prop("af")); click(".side .check input"); nap(200)
         key("c"); nap(300); grab("12-subtitles"); page.locator('.side button[title="Later"]').click(); nap(300); check("subtitle timing", abs(prop("sub-delay") - .1) < .01, prop("sub-delay")); key("Escape")
+        # Gemini explains the subtitle inside the film
+        key("c"); nap(300); click('.side .seg button:has-text("Bangla")'); nap(400); check("asks for a key first", "Gemini API key" in text("dialog h2"), text("dialog")); page.keyboard.type("wrong-key"); key("Enter"); nap(1200); grab("12b-key"); check("a wrong key is refused", "accept this API key" in text("dialog .msg"), text("dialog"))
+        page.keyboard.press("Control+a"); page.keyboard.type("good-key-0123"); key("Enter"); wait("/সে মারা গেছে/.test(document.querySelector('.explain').innerText)"); nap(300); grab("12c-explained"); check("explanation over the film, with the film's own subtitle", "Kick the bucket" in text(".explain") and "Line" in (prop("sub-text") or ""), text(".explain")); check("panel shows how far it is", re.search(r"Explaining in Bangla: \d+ of 110 lines|Explanation ready", text(".exstate")) is not None, text(".exstate"))
+        wait("/saved in Downloads/.test(document.querySelector('.exstate').innerText)", 60000); sf = Path.home() / ("Downloads" if WIN or (Path.home() / "Downloads").exists() else "") / "SAM Online TV" / "Hevc.Film.(2024).1080p_explained.bn.srt"; body = sf.read_text("utf-8-sig") if sf.exists() else ""; check("saved as .srt in Downloads", body.startswith("1\n00:00:00,") and body.count("💡 সে মারা গেছে") == 110 and "Line 110" in body, (sf, body[:200])); grab("12d-saved")
+        key("Escape"); page.mouse.move(500, 300); page.mouse.move(520, 320); key("ArrowRight"); nap(200); grab("12e-both"); o = page.evaluate("(()=>{const r=s=>document.querySelector(s).getBoundingClientRect(),a=r('.explain'),b=r('.osd');return [a.bottom,b.top,r('.ptop').bottom,a.top]})()"); check("texts don't cover each other", o[1] >= o[0] and o[3] >= o[2], o)
+        key("c"); nap(300); click('.side .seg button:has-text("Off")'); nap(500); check("explanation off", text(".explain") == "" and "Line" in (prop("sub-text") or ""), text(".explain")); key("Escape")
         bottom(); click('.pctl .ib[title="Picture"]'); nap(300); click('.side .seg button:has-text("4:3")'); nap(300); check("picture shape", abs(prop("video-params/aspect") - 4 / 3) < .02, prop("video-params/aspect")); grab("13-picture"); click('.side .btn:has-text("Reset")'); key("Escape")
         b = loc(".seek").bounding_box(); page.mouse.move(b["x"] + b["width"] / 2 - 30, b["y"] + 8); nap(200); grab("14-timeline"); page.mouse.move(b["x"] + b["width"] / 2, b["y"] + 8); page.mouse.down(); page.mouse.up(); nap(1500); t = prop("time-pos"); check("click on the timeline jumps", 297 < t < 310, t)
         t = prop("time-pos"); key("ArrowRight"); nap(200); grab("14c-seek"); check("in a window a jump shows both bars", bars() == "true,true" and re.search(r"\+10 s\s+\d+:\d\d / 10:00", text(".osd.on")) is not None, (bars(), text(".osd.on"))); nap(500); check("arrow key jumps 10 s", prop("time-pos") > t + 9, prop("time-pos")); key("]"); nap(200); check("speed", abs(prop("speed") - 1.1) < .001, prop("speed")); key("\\")

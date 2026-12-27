@@ -1,8 +1,8 @@
 import qrcode from 'qrcode-generator';
 
 /** White square of [size] px with the QR code of [text]. */
-export function qrCanvas(text, size) {
-  const q = qrcode(0, 'M');
+export function qrCanvas(text, size, level) {
+  const q = qrcode(0, level || 'M');
   q.addData(text);
   q.make();
   const n = q.getModuleCount(), k = Math.floor(size / (n + 8)), c = document.createElement('canvas'), g = c.getContext('2d');

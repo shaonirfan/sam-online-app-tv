@@ -94,3 +94,12 @@ for (const n of ['badpos.mkv', 'nolist.mkv', 'badrel.mkv', 'pipe.mkv']) test('li
 });
 
 test('not an MKV', async () => { writeFileSync(f('x.mkv'), Buffer.alloc(5000, 7)); assert.equal(await open('x.mkv'), null); });
+
+test('all lines of a track at once, without reading the film', async () => {
+  for (const [n, k] of [['ff.mkv', 0], ['ff.mkv', 1], ['mm.mkv', 1], ['mm.mkv', 2]]) {
+    const m = await openMkv(base + n), t = new MkvSubtitles(m, m.tracks[k]), c = await t.everything();
+    assert.equal(c.length, 150, n + ' ' + k); assert.equal(c[149].s, 596000); assert.match(c[7].t, /ine 7/);
+  }
+  const m = await openMkv(base + 'badrel.mkv'); assert.equal(await new MkvSubtitles(m, m.tracks[0]).everything(), null);
+  const p = await openMkv(base + 'nocue.mkv'); assert.equal(await new MkvSubtitles(p, p.tracks[0]).everything(), null);
+});

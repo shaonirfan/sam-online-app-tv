@@ -221,6 +221,9 @@ canvas { display: block; }
 .pics { position: absolute; }
 .subs { position: absolute; left: 160px; right: 160px; bottom: 86px; text-align: center; font-size: 60px; line-height: 76px; font-weight: 600; transition: bottom .15s; text-shadow: -3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 4px 0 #000, 0 -4px 0 #000, 4px 0 0 #000, -4px 0 0 #000; }
 .subs.up { bottom: 350px; }
+.explain { position: absolute; top: 48px; left: 50%; width: max-content; max-width: 1560px; transform: translateX(-50%); padding: 14px 36px; border-radius: 18px; background: rgba(0,0,0,.64); color: #FBBF24; text-align: center; transition: top .15s; } .explain:empty { display: none; } .explain.down { top: 236px; }
+.explain p { margin: 0; } .explain .eo { color: #fff; font-size: 40px; line-height: 54px; white-space: pre-line; } .explain .es { font-size: 44px; line-height: 60px; font-weight: 600; } .explain .en { font-size: 34px; line-height: 48px; }
+.pexplain { margin-top: 6px; font-size: 28px; } .qrbox { flex: none; }
 .resumed { position: absolute; right: 96px; top: 54px; padding: 20px 32px; border-radius: 16px; background: rgba(0,0,0,.7); font-size: 36px; font-weight: 600; opacity: 0; transition: opacity .2s; }
 .resumed.show { opacity: 1; }
 .upnext { display: none; position: absolute; right: 96px; bottom: 94px; width: 840px; padding: 44px; border-radius: 28px; background: rgba(22,22,29,.95); }

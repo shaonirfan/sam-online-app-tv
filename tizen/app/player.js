@@ -7,6 +7,8 @@ import { findSubtitles, fetchSubtitle, parseSubtitle, clean, cueAt } from '../sr
 import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
 import * as phone from '../src/phone.js';
+import { ExplainSession, hasKey, sourceFile, sourceMkv, sourceText } from '../src/explain.js';
+import { keyDialog } from './geminikey.js';
 import { qrCanvas } from './qr.js';
 import { sameOn, siblingsPlan, versionsOf } from '../src/catalog.js';
 import { MseBackend, playable } from '../src/mse.js';
@@ -37,6 +39,10 @@ export class PlayerScreen {
     this.controls = true; this.scrub = null; this.repeat = 0; this.focusBar = false;
     this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.lastTouch = Date.now();
     this.build();
+    this.explain = new ExplainSession({
+      position: () => (this.ready ? this.position() : this.wantStart || 0), sources: (busy) => this.explainSources(busy), notice: (t) => toast(t, 6000), file: async () => '',
+      fetched: (saved) => { this.setOnline(saved); this.pick({ kind: 'online' }, true); }, changed: () => { if (this.controls && this.row) this.paint(); },
+    });
     this.listenPhone();
   }
 
@@ -50,12 +56,13 @@ export class PlayerScreen {
     this.row = new Row({ key: 'c', cls: 'pbuttons', pad: 0 });
     this.overlay = h('div', 'overlay', [this.top, h('div', 'pbottom', [h('div', 'times', [this.time, this.left]), this.bar, this.row.el])]);
     this.subs = h('div', 'subs');
+    this.ex = h('div', 'explain');
     this.pics = h('canvas', 'pics');
     this.spinner = loading('');
     this.note = h('div', 'resumed');
     this.upnext = h('div', 'upnext');
     this.fail = h('div', 'pfail');
-    this.el = h('div', 'screen player', [this.pics, this.subs, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
+    this.el = h('div', 'screen player', [this.pics, this.subs, this.ex, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
   }
 
   show() {
@@ -81,6 +88,7 @@ export class PlayerScreen {
 
   destroy() {
     this.save();
+    this.explain.stop();
     this.dead = true;
     if (this.inbox) this.inbox.close();
     this.closeStream();
@@ -124,6 +132,7 @@ export class PlayerScreen {
     const gen = (this.gen = (this.gen || 0) + 1);
     this.index = index; this.ready = false; this.ended = false; this.error = null;
     this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.phoneSub = null; this.mkv = null; this.closeStream(); this.pending = null; this.scrub = null;
+    this.explain.clear(); this.drawExplain(null);
     this.subs.textContent = ''; this.fail.className = 'pfail'; this.hideUpNext();
     this.setBuffering(true);
     this.focusBar = false; this.row.items = []; this.row.cur = this.index > 0 ? 2 : 1; // play / pause
@@ -160,6 +169,7 @@ export class PlayerScreen {
     if (sent && !this.phoneSub) this.phoneSub = sent; // one may have arrived meanwhile
     this.subsKnown = gen;
     this.autoSubtitle();
+    this.explain.open(this.item);
   }
 
   /** Subtitle tracks inside the file. MKVs are read by the app itself; other files rely on AVPlay's list. */
@@ -269,6 +279,7 @@ export class PlayerScreen {
     }
     this.drawPicture(this.stream && this.stream.t.picture ? this.stream.pictureAt(this.backend.time() - this.offset) : null);
     if (this.cues) this.drawSub(cueAt(this.cues, this.backend.time() - this.offset));
+    this.drawExplain(this.ready && !this.ended && !this.error ? this.explain.at(this.backend.time()) : null);
     this.checkSeek();
     const playing = this.isPlaying();
     if (playing !== this.wasPlaying) { this.wasPlaying = playing; if (!playing) this.save(); this.paint(); }
@@ -336,6 +347,7 @@ export class PlayerScreen {
     this.top.textContent = '';
     if (it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title)) this.top.appendChild(h('div', 'pseries', it.seriesTitle));
     this.top.appendChild(h('div', 'ptitle', it.title));
+    if (this.explain && this.explain.status) this.top.appendChild(h('div', 'pexplain', this.explain.status));
     const list = [];
     if (this.index > 0) list.push(b('prev', '', () => this.prev()));
     list.push(b('replay', '10', () => this.seek(this.position() - 10000)));
@@ -350,7 +362,7 @@ export class PlayerScreen {
     this.row.set(list);
     const shown = this.controls || this.scrub != null;
     this.overlay.classList.toggle('show', shown);
-    this.subs.classList.toggle('up', shown);
+    this.subs.classList.toggle('up', shown); this.ex.classList.toggle('down', shown);
     this.bar.classList.toggle('focus', shown && this.focusBar);
     if (this.controls && !this.focusBar) this.row.focus(); else this.row.blur();
     this.paintTime();
@@ -383,6 +395,34 @@ export class PlayerScreen {
     this.subText = text;
     this.subs.textContent = '';
     if (text) text.split('\n').forEach((l) => this.subs.appendChild(h('div', '', l)));
+  }
+
+  /** The second subtitle, at the top so it never covers the first: the simple line, then the note. */
+  drawExplain(x) {
+    const off = this.sub.kind === 'off';
+    if (x === this.shownEx && off === this.exOff) return;
+    this.shownEx = x; this.exOff = off;
+    this.ex.textContent = '';
+    if (!x) return;
+    if (off) this.ex.appendChild(h('p', 'eo', x.original));
+    this.ex.appendChild(h('p', 'es', '💡 ' + x.simplified));
+    if (x.note) this.ex.appendChild(h('p', 'en', '📝 ' + x.note));
+  }
+  explainSources(busy) {
+    const shown = this.sub, moved = (same) => () => (same(this.sub) ? this.offset : 0), files = this.folderSubs.filter((f) => f.lang === 'en').concat(this.folderSubs.filter((f) => f.lang === 'und')), list = [];
+    const file = (f) => sourceFile(f.url, moved((s) => s.src === f)), ph = this.phoneSub, on = this.onlineSub, header = this.header;
+    const phoned = ph && sourceText(ph.text, () => ph.offset || 0), online1 = on && sourceText(on.text, () => on.offset || 0);
+    // What is on screen comes first.
+    if (shown.kind === 'online' && online1) list.push(online1);
+    if (shown.kind === 'file' && files.indexOf(shown.src) >= 0) list.push(file(shown.src));
+    if (phoned) list.push(phoned);
+    if (online1) list.push(online1);
+    return list.concat(files.map(file), sourceMkv(() => header, moved((s) => s.kind === 'mkv'), busy));
+  }
+  explainIn(language) {
+    if (!language || hasKey()) { this.explain.choose(this.item, language); return; }
+    const gen = this.gen;
+    keyDialog(() => { if (gen === this.gen && !this.dead) this.explain.choose(this.item, language); });
   }
 
   // ---------------------------------------------------------------- the same title on another server
@@ -468,6 +508,9 @@ export class PlayerScreen {
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
     opts.push({ label: 'From phone…', go: () => this.phoneMenu() });
     if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
+    const x = this.explain.language;
+    opts.push({ label: 'Explain in Bangla (Gemini)', selected: x === 'Bangla', go: () => this.explainIn('Bangla') }, { label: 'Explain in English (Gemini)', selected: x === 'English', go: () => this.explainIn('English') });
+    if (x) opts.push({ label: 'Explanation off', go: () => this.explainIn('') });
     listDialog('Subtitles', opts, (i) => { opts[i].go(); this.showControls(); });
   }
 
@@ -511,6 +554,7 @@ export class PlayerScreen {
         phone.savePhone(it.url, s);
         if (this.phoneBox) this.phoneBox.back();
         this.pick({ kind: 'phone' }, true);
+        this.explain.restart();
         toast('Subtitle from your phone: ' + s.name, 4000);
         phone.answer(code, { ok: true, text: (it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title) ? it.seriesTitle + ' ' : '') + it.title });
       },
@@ -538,6 +582,7 @@ export class PlayerScreen {
         if (gen !== this.gen || this.dead) return;
         this.setOnline(r.saved);
         this.pick({ kind: 'online' }, true);
+        this.explain.restart();
         toast('Subtitle added' + (r.remaining >= 0 ? ' · ' + r.remaining + ' downloads left today' : ''), 4000);
       } catch (e) { closeModal(w); if (on && !this.dead) this.onlineFailed(e); }
     });

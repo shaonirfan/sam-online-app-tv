@@ -5,6 +5,7 @@ import * as search from '../src/search.js';
 import { setPhoneServer } from '../src/phone.js';
 import { setSources } from '../src/servers.js';
 import { configure } from '../src/opensubtitles.js';
+import { setGemini } from '../src/explain.js';
 import { CategoriesScreen, FolderScreen, HomeScreen, MyListScreen, SearchScreen, SettingsScreen } from './screens.js';
 import { PlayerScreen } from './player.js';
 import { KEYS, exitApp, registerKeys } from './platform.js';
@@ -125,7 +126,7 @@ document.addEventListener('keyup', (e) => { const s = current(); if (s && s.keyu
 // ------------------------------------------------------------------ start
 (async () => {
   /* The browser preview (tools/preview.py) swaps in a fake server; a TV build never sets this. */
-  if (window.SAM_PREVIEW) { setSources(window.SAM_PREVIEW.categories); if (window.SAM_PREVIEW.os) configure(window.SAM_PREVIEW.os); if (window.SAM_PREVIEW.phone) setPhoneServer(window.SAM_PREVIEW.phone); }
+  if (window.SAM_PREVIEW) { setSources(window.SAM_PREVIEW.categories); if (window.SAM_PREVIEW.os) configure(window.SAM_PREVIEW.os); if (window.SAM_PREVIEW.phone) setPhoneServer(window.SAM_PREVIEW.phone); if (window.SAM_PREVIEW.gemini) setGemini(window.SAM_PREVIEW.gemini); }
   registerKeys();
   root.appendChild(rail.el);
   await Promise.all([store.loadPosters(), catalog.loadSavedRows()]);

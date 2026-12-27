@@ -1,15 +1,17 @@
 """Stand-in for the Gemini API and a folder with one video, for the on-device test (ExplainOnTvTest).
-Usage: mock_gemini.py <port> <folder>. Accepts only the key "good-key"; every 3rd batch gets a 429 first."""
+Usage: mock_gemini.py <port> <folder>. Accepts only keys starting with "good-key"; every 3rd batch gets a 429 first."""
 import http.server, json, os, re, sys
 
 class H(http.server.SimpleHTTPRequestHandler):
     batches = 0
+    def log_message(self, *a): pass
+    def do_OPTIONS(self): self.send(200, {})
     def send(self, code, obj):
         b = json.dumps(obj).encode()
-        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_response(code); self.send_header("Content-Type", "application/json"); [self.send_header("Access-Control-Allow-" + k, "*") for k in ("Origin", "Headers", "Methods")]
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def allowed(self):
-        if self.headers.get("x-goog-api-key") == "good-key": return True
+        if self.headers.get("x-goog-api-key", "").startswith("good-key"): return True
         self.send(400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}); return False
     def do_GET(self):
         if self.path.startswith("/v1beta/"):

@@ -12,6 +12,7 @@ The files aren't signed, so Windows may show "Windows protected your PC": **More
 
 ## Players
 - **Built-in** (mpv): HEVC, AV1, AC3, DTS, TrueHD, styled and picture subtitles; speed, picture and sound settings, playlist, frame pictures, playback information.
+- **Explain with Gemini** (Subtitles panel): what difficult English lines mean, in Bangla or English, as a second subtitle; saved as `Downloads\SAM Online TV\<video>_explained.bn.srt`. Uses your own key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey), kept on the computer. In the built-in player only.
 - **PotPlayer**, if it's installed: *Open in PotPlayer* on any title, or always, with Settings → Video player. Episodes go in as a playlist, and your place is saved while PotPlayer plays.
 
 ## Bars

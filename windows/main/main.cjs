@@ -106,6 +106,14 @@ ipcMain.handle('screenshot', async (_, name) => {
   await mpv.command(['screenshot-to-file', f, 'subtitles']);
   return f;
 });
+/** A finished explanation -> Downloads\\SAM Online TV\\name.srt. */
+ipcMain.handle('savesub', async (_, name, text) => {
+  const dir = path.join(app.getPath('downloads'), 'SAM Online TV'), f = path.basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_').slice(-180);
+  if (!/_explained\.(bn|en)\.srt$/.test(f)) throw new Error('Not allowed');
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(path.join(dir, f), '\uFEFF' + text, 'utf8');
+  return 'Downloads\\SAM Online TV';
+});
 const accent = () => { try { const c = systemPreferences.getAccentColor().slice(0, 6); return /^[0-9a-f]{6}$/i.test(c) ? '#' + c : null; } catch (e) { return null; } };
 nativeTheme.on('updated', () => send('theme', nativeTheme.shouldUseDarkColors));
 ipcMain.handle('window', (_, what, on) => {

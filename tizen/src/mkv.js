@@ -345,6 +345,22 @@ export class MkvSubtitles {
     if (this.misread > 2 && this.misread > this.got) this.indexed = false; // the index points to the wrong places
   }
 
+  /** Every line of the track, for a track whose index names them all; null otherwise. The film itself isn't read. */
+  async everything() {
+    if (!this.indexed || !this.t.text) return null;
+    const groups = [];
+    this.lines.map((l) => ({ l, p: this.f.base + l.cluster + l.rel })).sort((a, b) => a.p - b.p).forEach((x) => {
+      const g = groups[groups.length - 1];
+      if (g && x.p - g[0].p < 65536) g.push(x); else groups.push([x]);
+    });
+    await Promise.all(groups.map((g) => this.run(async () => {
+      if (this.closed) return;
+      const b = await range(this.f.url, g[0].p, g[g.length - 1].p + 12 + TAIL);
+      for (const x of g) { if (await this.readLine(b, x.p - g[0].p, x)) this.got++; else this.misread++; }
+    })));
+    return this.closed || this.misread > this.lines.length * 0.05 ? null : this.cues;
+  }
+
   /** The index counts from the cluster's content, whose header is 5-12 bytes: find the block that fits. */
   async readLine(b, p, x) {
     for (let n = 5; n <= 12; n++) {

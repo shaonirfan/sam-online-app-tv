@@ -74,7 +74,8 @@ mock = subprocess.Popen([sys.executable, HERE / "../../tools/mock_opensubtitles.
 
 base = f"http://127.0.0.1:{PORT}"
 sys.path.insert(0, str(HERE)); import fake_ntfy; NTFY, topics = fake_ntfy.serve(); hub = f"http://127.0.0.1:{NTFY}"
-PREVIEW = {"phone": {"server": hub, "page": hub + "/"}, "categories": [
+GEM = 8787; gem = subprocess.Popen([sys.executable, HERE / "../../tools/mock_gemini.py", str(GEM), str(FLIX)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PREVIEW = {"gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}, "phone": {"server": hub, "page": hub + "/"}, "categories": [
     {"id": "english", "name": "English Movies", "url": base + "/DHAKA-FLIX-7/English%20Movies/"},
     {"id": "series", "name": "TV & Web Series", "url": base + "/DHAKA-FLIX-12/TV-WEB-Series/", "isSeries": True},
     {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True},
@@ -180,10 +181,33 @@ try:
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); check("subtitles inside the MKV on by themselves", "Inside line" in text(".subs"), text(".subs"))
         page.evaluate("document.querySelector('video').currentTime=802"); page.wait_for_timeout(1500); check("right line after a jump", "Inside line 201" in text(".subs"), text(".subs"))
         key("cc"); page.wait_for_timeout(300); check("inside tracks in the menu", "Japanese · ASS|English · SRT" in text(".opt"), text(".opt")); shot("27-inside"); key("up", "ok"); page.wait_for_timeout(1500); check("switching to the other track", "Inside line" in text(".subs"), text(".subs"))
+        # Gemini explains the subtitle inside the MKV; the key is pasted on a phone and nobody on the way can read it.
+        def pick_opt(name):
+            key("cc"); page.wait_for_timeout(300)
+            for _ in range(14):
+                if name in focus(): break
+                key("down")
+            key("ok"); page.wait_for_timeout(900)
+        def wait_for(f, ms=15000):
+            t = time.time()
+            while not f() and time.time() - t < ms / 1000: page.wait_for_timeout(100)
+            return f()
+        pick_opt("Explain in Bangla"); check("asks for a key first", "Gemini API key" in text(".dialog h2") and wait_for(lambda: "Ready" in text(".pstate")), text(".dialog")); shot("37-key")
+        import cv2; qr = lambda n: next((r for k in (1, 1.5, 2, .75) for r in [cv2.QRCodeDetector().detectAndDecode(cv2.resize(cv2.imread(str(OUT / n)), None, fx=k, fy=k))[0]] if r), ""); link = qr("37-key.png"); check("key code can be read", re.fullmatch(re.escape(hub) + r"/#k=[2-9a-z]{12}\.[\w-]{128}", link) is not None, link)
+        kb = pw.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox"]); kp = kb.new_page(viewport={"width": 390, "height": 800}, device_scale_factor=2); kp.on("pageerror", lambda e: errors.append("key page: " + str(e)))
+        kp.goto(link); kp.fill("#key", "wrong-key-123"); check("the link is used up at once", "#" not in kp.url, kp.url); kp.click("#gokey"); check("a wrong key is refused on both", wait_for(lambda: "accept this API key" in kp.text_content("#state")) and "accept this API key" in text(".pstate"), (kp.text_content("#state"), text(".pstate")))
+        shot("38-key-again"); link2 = qr("38-key-again.png"); check("and gets a new code", link2 != link and "#k=" in link2, link2); kp.goto("about:blank"); kp.goto(link2); kp.screenshot(path=str(OUT / "39-key-phone.png")); page.evaluate("document.querySelector('video').currentTime=802"); kp.fill("#key", "good-key-0123"); kp.click("#gokey")
+        check("a good key starts it", wait_for(lambda: "সে মারা গেছে" in text(".explain")), text(".explain") + text(".pstate")); check("the scene on screen comes first", "(201)" in text(".explain") or "(202)" in text(".explain"), text(".explain")); check("phone hears back about the key", wait_for(lambda: "has the key" in kp.text_content("#state")), kp.text_content("#state")); kb.close()
+        said = json.dumps([m for v in topics.values() for m in v["old"]]); check("the key never passes readably", "good-key" not in said and "wrong-key" not in said and '\\"key\\"' in said, said[:300])
+        check("both subtitles together", "Inside line" in text(".subs") and "Kick the bucket" in text(".explain"), text(".subs")); page.wait_for_timeout(500); key("ok"); page.wait_for_timeout(300); check("progress above the controls", re.search(r"Explaining in Bangla: \d+ of 290 lines", text(".pexplain")) is not None, text(".pexplain")); shot("40-explained")
+        check("all lines, with pauses at the limit", wait_for(lambda: "Explanation ready" in text(".pexplain"), 60000), text(".pexplain")); key("ok")
+        page.wait_for_timeout(300); page.evaluate("document.querySelector('video').currentTime=402"); check("follows a jump", wait_for(lambda: "(101)" in text(".explain")), text(".explain"))
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); check("comes back by itself, from what was kept", wait_for(lambda: "সে মারা গেছে" in text(".explain"), 6000), text(".explain")); pick_opt("Explanation off"); check("off again", text(".explain") == "" and "Inside line" in text(".subs"), text(".explain"))
         # Subtitles sent from a phone: pair once, then every file shows up by itself.
         key("cc"); page.wait_for_timeout(300); n = page.evaluate("[...document.querySelectorAll('.opt')].map(e=>e.textContent).indexOf('From phone…')")
         while "From phone" not in focus(): key("down")
-        check("From phone in the menu", n > 0, text(".opt")); check("nothing is contacted before pairing", not topics, topics); key("ok"); page.wait_for_timeout(900); shot("33-pair"); check("TV is connected", "Ready" in text(".pstate"), text(".pstate"))
+        check("From phone in the menu", n > 0, text(".opt")); check("nothing is contacted before pairing", not [t for t in topics if "-key" not in t], list(topics)); key("ok"); page.wait_for_timeout(900); shot("33-pair"); check("TV is connected", "Ready" in text(".pstate"), text(".pstate"))
         code = page.evaluate("JSON.parse(localStorage.getItem('phone')).code"); check("code shown", re.sub("[^a-z0-9]", "", text(".pcode").split(":")[1]) == code and len(code) == 12, text(".pcode"))
         try:
             import cv2; link = cv2.QRCodeDetector().detectAndDecode(cv2.imread(str(OUT / "33-pair.png")))[0]; check("the QR code can be read", link == f"{hub}/#{code}", link)
@@ -271,5 +295,5 @@ try:
         check("a refused MKV still plays", done and not tv.evaluate("!!document.querySelector('.pfail.show')"), tv.evaluate("document.querySelector('.pfail')&&document.querySelector('.pfail').textContent")); tv.close()
         check("no script errors", not errors, errors[:3]); ctx.close()
 finally:
-    mock.terminate()
+    mock.terminate(); gem.terminate()
 print(f"\n{len(fails)} failed" if fails else "\nAll checks passed"); sys.exit(1 if fails else 0)

@@ -2,7 +2,9 @@
 /* global sam */
 import * as online from '../../tizen/src/opensubtitles.js';
 import * as store from '../../tizen/src/store.js';
-import { bestTrack } from '../../tizen/src/mkv.js';
+import { ExplainSession, hasKey, sourceFile, sourceMkv, sourceText } from '../../tizen/src/explain.js';
+import { keyDialog } from './geminikey.js';
+import { bestTrack, openMkv } from '../../tizen/src/mkv.js';
 import { sameOn, siblingsPlan, versionsOf } from '../../tizen/src/catalog.js';
 import { decodeText, findSubtitles } from '../../tizen/src/subtitles.js';
 import { decode, displayTitle, lastSegment, normalize } from '../../tizen/src/names.js';
@@ -29,6 +31,10 @@ export class Player {
   constructor(plan, exit) {
     Object.assign(this, { queue: plan.queue, index: plan.index, exit, shownAt: Date.now(), offset: 0, picture: { 'video-aspect-override': '-1', panscan: 0, brightness: 0, contrast: 0, saturation: 0 } });
     this.build();
+    this.lines = new ExplainSession({
+      position: () => (this.readyGen === this.gen ? this.engine.time : this.start), sources: (busy) => this.explainSources(busy), notice: (t) => notice(t, 6000), file: (name, text) => sam.savesub(name, text),
+      fetched: (saved) => { this.online = saved; delete this.added.online; this.pick('online', true); }, changed: () => this.paintLines(),
+    });
     this.engine = new Engine({ ready: () => this.ready(), waiting: (b) => this.wait(b), ended: () => this.ended(), failed: (c) => this.failed(c), change: (n) => this.changed(n) });
     Object.entries({ volume: pref.volume, mute: pref.mute, 'sub-font-size': pref.subSize, 'sub-pos': pref.subPos, af: pref.level ? 'lavfi=[dynaudnorm=f=250:g=15]' : '', speed: 1, ...this.picture }).forEach(([k, v]) => set(k, v));
     this.timer = setInterval(() => this.tick(), 200);
@@ -53,8 +59,8 @@ export class Player {
     this.potB = b('external', 'Continue in PotPlayer', () => this.hand()); this.fullB = b('full', 'Full screen (Enter)', () => sam.window('fullscreen'));
     this.bottom = h('footer.pbottom', [this.bar, h('div.pctl', [this.playB, this.prevB, this.nextB, this.volB, this.vol, this.time, h('span.grow'), this.speedB, this.serverB, this.ccB, this.audioB, this.adjB, this.listB, this.potB, this.fullB])]);
     this.side = h('aside.side', { hidden: true }); this.osd = h('div.osd'); this.spin = h('div.pwait', h('i.spin')); this.err = h('div.perr', { hidden: true }); this.upnext = h('div.upnext', { hidden: true }); this.stat = h('pre.stats', { hidden: true });
-    this.stage = h('div.stage');
-    this.el = h('div.player', [this.stage, this.stat, this.osd, this.spin, this.top, this.bottom, this.side, this.upnext, this.err]);
+    this.stage = h('div.stage'); this.ex = h('div.explain');
+    this.el = h('div.player', [this.stage, this.ex, this.stat, this.osd, this.spin, this.top, this.bottom, this.side, this.upnext, this.err]);
     this.vol.value = pref.volume;
     this.pointer();
   }
@@ -116,6 +122,7 @@ export class Player {
     const gen = this.gen = (this.gen || 0) + 1;
     Object.assign(this, { index: i, picked: false, offset: 0, folder: [], added: {}, online: null, drag: null, openedAt: Date.now(), start: start || 0, over: false, error: null });
     this.err.hidden = this.upnext.hidden = true; clearInterval(this.count);
+    this.lines.clear(); this.drawLine(null);
     this.wait(true); this.wake();
     const it = this.item, dir = it.parentUrl || it.url.replace(/[^/]*$/, '');
     try { this.versions = versionsOf(dir, decode(lastSegment(dir))); } catch (e) { this.versions = []; }
@@ -128,6 +135,7 @@ export class Player {
     if (gen !== this.gen || this.dead) return;
     this.online = own || null; this.folder = folder; this.known = gen;
     this.autoSub();
+    this.lines.open(this.item);
   }
   ready() {
     this.openedAt = 0; this.readyGen = this.gen;
@@ -174,6 +182,7 @@ export class Player {
     const e = this.engine, n = this.n = (this.n || 0) + 1;
     if (this.openedAt && Date.now() - this.openedAt > 40000) { this.failed('SLOW'); return; }
     if (e.playing && n % 25 === 0) this.save();
+    this.drawLine(this.readyGen === this.gen && !this.over && !this.error ? this.lines.at(e.time) : null);
     if (this.edge) this.paintTime();
     if (!this.stat.hidden && n % 5 === 0) this.paintStats();
     // A pointer left lying still goes away, and on a playing video so does the bar under it.
@@ -272,6 +281,8 @@ export class Player {
       const l = this.subList(), on = this.engine.tracks('sub').some((t) => t.selected);
       kids = [head('Subtitles'), choice('Off', !on, () => this.pick(null, true)), ...l.map((s) => choice(s.label, s.on, () => this.pick(s.src, true)))];
       if (online.isConfigured()) kids.push(button('Search OpenSubtitles', 'search', () => this.searchOnline(), 'wide'));
+      const x = this.paintedLang = this.lines.language;
+      kids.push(h('hr'), h('h3', 'Explain with Gemini'), h('div.seg', [['', 'Off'], ['Bangla', 'Bangla'], ['English', 'English']].map(([v, l]) => h('button' + (x === v ? '.on' : ''), { onclick: () => { this.explainIn(v); this.paintPanel(); } }, l))), h('p.exstate', x ? this.lines.status : 'Shows what difficult lines mean as a second subtitle.'));
       if (on) kids.push(h('hr'), stepper('Timing', this.offset, (d) => this.delay(d)), slide('Size', 20, 90, pref.subSize, (v) => Math.round(v / 0.44) + '%', (v) => { pref.subSize = v; savePref(); set('sub-font-size', v); }, 44), slide('Height', 50, 100, pref.subPos, (v) => 100 - v + '%', (v) => { pref.subPos = v; savePref(); this.up = null; this.raise(); if (!this.up) set('sub-pos', v); }, 96));
     }
     if (this.open === 'audio') {
@@ -337,6 +348,7 @@ export class Player {
     set('sub-delay', this.offset / 1000);
     if (this.sub === 'online') { this.online.offset = this.offset; online.saveOnline(this.item.url, this.online); }
     this.say('Subtitles ' + sec(this.offset));
+    clearTimeout(this.saveT); this.saveT = setTimeout(() => { if (!this.dead) this.lines.export(); }, 2000);
     if (this.open === 'subs') this.paintPanel();
   }
   async searchOnline() {
@@ -347,9 +359,35 @@ export class Player {
       if (!l.length) { fail(new Error('No English subtitles were found for this video.')); return; }
       body.replaceChildren(...l.map((s) => h('button.opt', { title: s.release, onclick: async () => {
         body.replaceChildren(h('div.busy', [h('i.spin'), 'Downloading']));
-        try { const r = await online.downloadOnline(s, it.url); d.close(); if (gen !== this.gen || this.dead) return; this.online = r.saved; delete this.added.online; await this.pick('online', true); if (r.remaining >= 0) notice('Subtitles added. ' + r.remaining + ' downloads left today.', 4000); } catch (e) { fail(e); }
+        try { const r = await online.downloadOnline(s, it.url); d.close(); if (gen !== this.gen || this.dead) return; this.online = r.saved; delete this.added.online; await this.pick('online', true); this.lines.restart(); if (r.remaining >= 0) notice('Subtitles added. ' + r.remaining + ' downloads left today.', 4000); } catch (e) { fail(e); }
       } }, [h('span', s.release), h('small', [s.exact && 'made for this file', s.sdh && 'with sound descriptions', s.downloads.toLocaleString('en-US') + ' downloads'].filter(Boolean).join(', '))])));
     } catch (e) { fail(e); }
+  }
+
+  // ---------------------------------------------------------------- the explanation (a second subtitle)
+  explainSources(busy) {
+    const it = this.item, on = this.online, cur = this.sub, files = [...this.folder.filter((f) => f.lang === 'en'), ...this.folder.filter((f) => f.lang === 'und')], moved = (same) => () => (same(this.sub) ? this.offset : 0);
+    const file = (f) => sourceFile(f.url, moved((s) => s === f)), web = on && sourceText(on.text, () => on.offset || 0);
+    // What is on screen comes first.
+    return [cur && cur.url && files.includes(cur) && file(cur), web, ...files.map(file), !/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(it.url) && sourceMkv(() => openMkv(it.url), moved((s) => !!s && s !== 'online' && !s.url), busy)].filter(Boolean);
+  }
+  explainIn(language) {
+    const gen = this.gen, go = () => { if (gen === this.gen && !this.dead) this.lines.choose(this.item, language); };
+    if (!language || hasKey()) go(); else keyDialog(go);
+  }
+  /** At the top, so it never covers the first subtitle. */
+  drawLine(x) {
+    const alone = !!x && !this.engine.tracks('sub').some((t) => t.selected);
+    if (x === this.shownLine && alone === this.alone) return;
+    this.shownLine = x; this.alone = alone;
+    this.ex.replaceChildren(...(x ? [alone && h('p.eo', x.original), h('p.es', '💡 ' + x.simplified), x.note && h('p.en', '📝 ' + x.note)].filter(Boolean) : []));
+    this.el.style.setProperty('--ex', x ? this.ex.offsetHeight + 12 + 'px' : '0px');
+  }
+  paintLines() {
+    if (!this.engine) return;
+    if (this.open !== 'subs') return;
+    const s = this.side.querySelector('.exstate');
+    if (s && this.lines.language === this.paintedLang) s.textContent = this.lines.status; else this.paintPanel();
   }
 
   // ---------------------------------------------------------------- keyboard
@@ -373,6 +411,7 @@ export class Player {
   get playing() { return this.engine.playing; }
   close() {
     this.save();
+    this.lines.clear();
     this.dead = true;
     closeMenu(); clearInterval(this.timer); clearInterval(this.count);
     document.removeEventListener('pointerdown', this.pd, true);

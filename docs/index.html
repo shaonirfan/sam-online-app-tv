@@ -19,7 +19,7 @@ button, .pick { display: flex; align-items: center; justify-content: center; wid
 .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .file { margin-top: 20px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow-wrap: anywhere; } .file b { display: block; } .file q { display: block; quotes: none; margin-top: 8px; padding-left: 12px; border-left: 3px solid var(--line); white-space: pre-line; }
 input[type=text], select { width: 100%; min-height: 52px; margin-top: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: 17px system-ui, sans-serif; } #code { letter-spacing: 1px; }
-#state { margin-top: 18px; min-height: 26px; } .bad { color: var(--bad); } .good { color: var(--good); font-weight: 600; }
+a { color: var(--go); } #state { margin-top: 18px; min-height: 26px; } .bad { color: var(--bad); } .good { color: var(--good); font-weight: 600; }
 footer { margin-top: 40px; font-size: 14px; } footer button { min-height: 0; width: auto; display: inline; margin: 0; padding: 0; border: 0; background: none; color: var(--go); font: inherit; }
 [hidden] { display: none !important; }
 </style>
@@ -39,6 +39,11 @@ footer { margin-top: 40px; font-size: 14px; } footer button { min-height: 0; wid
     <div class="file" id="show" hidden></div>
     <button class="main" id="go" hidden>Send to the TV</button>
   </div>
+  <form id="keyform" hidden>
+    <p class="dim">Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>, copy your key and paste it here. It is encrypted on this phone; only your TV can read it.</p>
+    <input id="key" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste the key" aria-label="Gemini API key">
+    <button class="main" id="gokey">Send to the TV</button>
+  </form>
   <p id="state" role="status"></p>
   <footer class="dim" id="foot" hidden>Bookmark this page to use it again. Connected to <span id="which"></span>. <button type="button" id="other">Use another TV</button></footer>
 </main>
@@ -73,6 +78,39 @@ footer { margin-top: 40px; font-size: 14px; } footer button { min-height: 0; wid
       if (a.ok) say('Showing on the TV: ' + a.text, 'good'); else say("The TV couldn't use it: " + a.text, 'bad');
     };
   }
+  // ---------------------------------------------------------------- a Gemini key for the TV (link from its QR code)
+  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  function from64(s) { var out = [], n = 0, bits = 0; for (var i = 0; i < s.length; i++) { var v = B64.indexOf(s[i]); if (v < 0) return []; n = ((n << 6) | v) & 0xffffff; bits += 6; if (bits >= 8) { bits -= 8; out.push((n >> bits) & 255); } } return out; }
+  function to64(b) { return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function keyPage(where, pad) {
+    var topic = SERVER + '/sam-online-tv-' + where + '-key', live = new EventSource(topic + '-tv/sse');
+    document.title = $('pair').parentNode.querySelector('h1').textContent = 'Gemini key for the TV';
+    $('pair').hidden = $('send').hidden = $('foot').hidden = true; $('keyform').hidden = false;
+    history.replaceState(null, '', location.pathname); // the link works once
+    live.onmessage = function (e) {
+      var a;
+      try { a = JSON.parse(JSON.parse(e.data).message); } catch (x) { return; }
+      clearTimeout(waiting); live.close();
+      $('gokey').hidden = $('key').hidden = true;
+      if (a.ok) say('The TV has the key. You can go back to the movie.', 'good'); else say(a.text + '. Scan the new code on the TV to try again.', 'bad');
+    };
+    $('keyform').onsubmit = function (e) {
+      e.preventDefault();
+      var key = $('key').value.trim(), all = new Uint8Array(pad.length), out = [];
+      if (!/^[\x21-\x7e]{10,95}$/.test(key)) { say("That doesn't look like a key.", 'bad'); return; }
+      all[0] = key.length;
+      for (var i = 0; i < key.length; i++) all[i + 1] = key.charCodeAt(i);
+      for (i = 0; i < all.length; i++) out.push(all[i] ^ pad[i]);
+      $('gokey').disabled = true;
+      say('Sending');
+      fetch(topic, { method: 'POST', body: JSON.stringify({ key: to64(out) }) }).then(function (r) {
+        if (!r.ok) throw new Error(r.status === 429 ? 'Too much was sent from this connection. Try again in a while.' : r.status === 403 ? 'ntfy.sh refuses this connection. Turn off any VPN, or switch between Wi-Fi and mobile data.' : 'ntfy.sh answered with error ' + r.status + '.');
+        $('key').value = '';
+        waiting = setTimeout(function () { say("Sent, but the TV hasn't answered. Leave the code open on the TV, and scan it again to retry.", 'bad'); }, 30000);
+      }).catch(function (x) { $('gokey').disabled = false; say(x instanceof TypeError ? "Couldn't send it. Check the phone's internet connection." : x.message, 'bad'); });
+    };
+  }
+
   function ask(text) { if (es) es.close(); $('pair').hidden = false; $('send').hidden = $('foot').hidden = true; say(text || '', text ? 'bad' : ''); }
 
   // ---------------------------------------------------------------- reading the file
@@ -169,7 +207,7 @@ footer { margin-top: 40px; font-size: 14px; } footer button { min-height: 0; wid
   });
   $('pair').addEventListener('submit', function (e) { e.preventDefault(); var c = tidy($('code').value); if (valid(c)) connect(c); else say('That code is not complete. It has 12 letters and numbers.', 'bad'); });
   $('other').addEventListener('click', function () { store(null); history.replaceState(null, '', location.pathname); $('code').value = ''; clear(); ask(); });
-  function start() { var c = tidy(location.hash) || stored(); if (valid(c)) connect(c); else ask(location.hash.length > 1 ? 'The code in this link is not complete. Scan it again, or type it.' : ''); }
+  function start() { var k = /^#k=([2-9a-hjkmnp-z]{12})\.([\w-]+)$/.exec(location.hash), pad = k ? from64(k[2]) : []; if (pad.length === 96) { keyPage(k[1], pad); return; } var c = tidy(location.hash) || stored(); if (valid(c)) connect(c); else ask(location.hash.length > 1 ? 'The code in this link is not complete. Scan it again, or type it.' : ''); }
   addEventListener('hashchange', start);
   start();
 })();

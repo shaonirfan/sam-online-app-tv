@@ -1,4 +1,5 @@
 /** Home, Search, Categories, My List, Settings and the folder / title screens. */
+import { keyDialog } from './geminikey.js';
 import { categories, mergedAt, serverName } from '../src/servers.js';
 import { decode, displayTitle, folderUrl, lastSegment, year } from '../src/names.js';
 import { HttpError, limiter } from '../src/http.js';
@@ -597,6 +598,7 @@ export class SettingsScreen {
       { title: 'Subtitle language: ' + nameOf(store.LANG_SUBS, s.subtitleLanguage), sub: 'Turns on subtitles in this language when available (press OK to change)', go: () => set('subtitleLanguage', nextOf(store.LANG_SUBS, s.subtitleLanguage)) },
       toggle('heroAutoRotate', 'Rotate the home hero', 'Auto-advance the featured titles'),
       { title: 'Subtitles account (OpenSubtitles)', sub: !online.isConfigured() ? 'Online subtitles are not available in this build' : s.osUser ? 'Logged in as ' + s.osUser : 'Not logged in: 5 online subtitle downloads a day. Log in for 20.', go: () => { if (online.isConfigured()) this.account(); } },
+      { title: 'Subtitle explanation (Gemini)', sub: s.geminiKey ? 'Key saved. While a video plays: Subtitles, then Explain in Bangla or English' : 'Shows what difficult lines mean as a second subtitle. Press OK to add your Gemini API key', go: () => keyDialog(null, () => this.paint()) },
       { title: 'Rebuild search index', sub: ix.building ? 'Indexing… ' + ix.count + ' titles' : ix.count + ' titles · last built ' + built, go: () => { search.rebuild(); toast('Rebuilding the search index in the background'); } },
       { title: 'Refresh library & posters', sub: 'Clears saved listings and posters (' + store.posterCount() + ' posters saved)', go: () => { scraper.clearListings(); store.clearPosters(); clearPosterMemory(); toast('Caches cleared'); } },
       { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · install the new one from your computer or phone, the same way as before' : 'Version ' + version + ' · ' + (!u ? 'press OK to check for a new version' : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => this.check() },

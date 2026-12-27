@@ -86,7 +86,7 @@ export function save(key, value) {
 }
 
 // ---------------------------------------------------------------- settings
-const DEFAULTS = { autoplayNext: true, audioLanguage: '', subtitleLanguage: 'en', heroAutoRotate: true, osUser: '', osPass: '' };
+const DEFAULTS = { autoplayNext: true, audioLanguage: '', subtitleLanguage: 'en', heroAutoRotate: true, osUser: '', osPass: '', geminiKey: '' };
 export const settings = Object.assign({}, DEFAULTS, load('settings', {}));
 export function setSetting(key, value) { settings[key] = value; save('settings', settings); }
 
