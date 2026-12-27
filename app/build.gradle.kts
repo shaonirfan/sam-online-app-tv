@@ -13,8 +13,8 @@ android {
         minSdk = 23
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.4.0"
+        versionCode = 14
+        versionName = "1.4.1"
 
         // OpenSubtitles consumer key: injected by CI from the OPENSUBTITLES_API_KEY repository
         // secret (never committed). Empty in local builds = online subtitle search disabled.

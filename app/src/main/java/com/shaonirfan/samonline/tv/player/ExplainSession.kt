@@ -130,8 +130,8 @@ class ExplainSession(
             if (items.isNotEmpty() && looksEnglish(items)) return items
         }
         if (!repo.isConfigured) throw IllegalStateException("This video has no English subtitle file")
-        val best = repo.search(item.url, item.seriesTitle).firstOrNull()
-            ?: throw IllegalStateException("No English subtitle found for this video")
+        val best = repo.search(item.url, item.seriesTitle).firstOrNull { !it.otherFilm }
+            ?: throw IllegalStateException("No English subtitle was found for this film")
         val (file, _) = repo.download(best, item.url)
         val items = withContext(Dispatchers.IO) { Srt.parse(file.readText()) }
         check(items.isNotEmpty()) { "The English subtitle found online is empty" }

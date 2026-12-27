@@ -3,8 +3,10 @@ package com.shaonirfan.samonline.tv.data
 import com.shaonirfan.samonline.tv.data.remote.MovieHash
 import com.shaonirfan.samonline.tv.data.remote.OpenSubtitlesClient
 import com.shaonirfan.samonline.tv.data.remote.OpenSubtitlesException
+import com.shaonirfan.samonline.tv.data.repository.OnlineSubtitleRepository
 import com.shaonirfan.samonline.tv.data.repository.SrtShift
 import com.shaonirfan.samonline.tv.data.repository.SubtitleQuery
+import com.shaonirfan.samonline.tv.data.repository.TitleMatch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -100,6 +102,27 @@ class OnlineSubtitlesTest {
 
         val quota = runCatching { client.download(999) }.exceptionOrNull() as OpenSubtitlesException
         assertTrue(quota.quotaExceeded)
+    }
+
+    @Test
+    fun titlesAreCompared() {
+        val hail = SubtitleQuery("Hail Mary", 2026, null, null)
+        fun s(name: String, year: Int?, vararg aka: String) = TitleMatch.score(hail, listOf(name), aka.toList(), year)
+        assertEquals(2, s("hail mary", 2026)); assertEquals(2, s("Hail Mary", 2025)); assertEquals(0, s("Hail Mary", 2017))
+        assertEquals(0, s("Project Hail Mary", 2026)); assertEquals(1, s("The Hail Mary", 2026)); assertEquals(1, s("Je vous salue", 2026, "Hail Mary"))
+        assertEquals(TitleMatch.plain("WALL·E"), TitleMatch.plain("Wall-E")); assertEquals("amelie", TitleMatch.plain("Amélie"))
+    }
+
+    /** The mock answers as the real API did: 50 subtitles of "Project Hail Mary", none of the film asked for. */
+    @Test
+    fun aFamousNamesakeDoesNotWin() = runBlocking {
+        assumeTrue("MOCK_OS not set", mock.isNotBlank())
+        val repo = OnlineSubtitleRepository(OpenSubtitlesClient("testkey123", ua, "$mock/api/v1"), { "" to "" }, java.nio.file.Files.createTempDirectory("os").toFile(), ua)
+        val r = repo.search("x/Hail%20Mary%20(2026)%201080p%20WEB-DL%20[Dual%20Audio]%20[Hindi+Malayalam]%20x264.mkv", "Hail Mary (2026)")
+        assertEquals(listOf("Hail Mary 2026 AAC WEB-DL h264 Esub Runtime 2:29:48"), r.map { it.release }); assertFalse(r.single().otherFilm)
+        val none = repo.search("x/Nail.Mary.2026.1080p.mkv", "")
+        assertTrue(none.isNotEmpty() && none.all { it.otherFilm && it.film == "Project Hail Mary" })
+        assertEquals(listOf("Breaking.Bad.S01E05", "Breaking.Bad.S01E05.forced"), repo.search("x/Breaking.Bad.S01E05.720p.mkv", "Breaking Bad").map { it.release })
     }
 
     @Test

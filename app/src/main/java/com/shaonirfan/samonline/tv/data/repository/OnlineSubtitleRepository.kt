@@ -1,7 +1,7 @@
 package com.shaonirfan.samonline.tv.data.repository
 
-import com.shaonirfan.samonline.tv.data.local.SettingsStore
 import com.shaonirfan.samonline.tv.data.model.NameCleaner
+import com.shaonirfan.samonline.tv.data.remote.Feature
 import com.shaonirfan.samonline.tv.data.remote.MovieHash
 import com.shaonirfan.samonline.tv.data.remote.OnlineSubtitle
 import com.shaonirfan.samonline.tv.data.remote.OpenSubtitlesClient
@@ -45,7 +45,8 @@ data class SubtitleQuery(
 
 class OnlineSubtitleRepository(
     private val client: OpenSubtitlesClient,
-    private val settings: SettingsStore,
+    /** OpenSubtitles user name and password, blank without an account. */
+    private val account: () -> Pair<String, String>,
     private val dir: File,
     private val userAgent: String,
 ) {
@@ -63,7 +64,8 @@ class OnlineSubtitleRepository(
 
     /**
      * Fingerprint search first (exact release, in sync), then title/episode search.
-     * Exact matches first, then by popularity.
+     * Exact matches first, then by popularity. Subtitles of similarly named films only come when there
+     * are none for this one, marked with [OnlineSubtitle.otherFilm].
      */
     suspend fun search(videoUrl: String, seriesTitle: String): List<OnlineSubtitle> {
         val q = SubtitleQuery.from(videoUrl, seriesTitle)
@@ -79,12 +81,40 @@ class OnlineSubtitleRepository(
         if (results.count { it.hashMatch } < 3) {
             results += client.search(null, q.title, q.year, q.season, q.episode)
         }
+        val score = HashMap<Long, Int>()
+        results.forEach { score[it.fileId] = if (it.hashMatch) 2 else TitleMatch.score(q, listOf(it.film), emptyList(), it.filmYear) }
+        if (score.values.none { it >= 2 }) {
+            val (best, own) = runCatching { byFilm(q) }.getOrDefault(0 to emptyList())
+            own.forEach { score[it.fileId] = best }
+            results.addAll(0, own)
+        }
+        val best = score.values.maxOrNull() ?: 0
         return results
             .filter { it.fileId > 0 && it.language.equals("en", ignoreCase = true) }
             .distinctBy { it.fileId }
-            .sortedWith(compareByDescending<OnlineSubtitle> { it.hashMatch }.thenBy { it.hearingImpaired }.thenByDescending { it.downloads })
+            .filter { best == 0 || it.hashMatch || score[it.fileId] == best }
+            .map { if (best == 0) it.copy(otherFilm = true) else it }
+            // "forced" files only hold foreign parts, commentaries somebody talking about the film.
+            .sortedWith(compareByDescending<OnlineSubtitle> { it.hashMatch }.thenBy { odd.containsMatchIn(it.release) }.thenBy { it.hearingImpaired }.thenByDescending { it.downloads })
             .take(25)
     }
+
+    private val odd = Regex("(?i)\\bforced\\b|commentary")
+
+    /** OpenSubtitles' own list of films knows the ones whose few subtitles drown among a famous namesake's. */
+    private suspend fun byFilm(q: SubtitleQuery): Pair<Int, List<OnlineSubtitle>> {
+        val series = q.season != null
+        fun rate(l: List<Feature>) = l.filter { it.isSeries == null || it.isSeries == series }
+            .map { it to TitleMatch.score(q, listOf(it.title), it.otherTitles, it.year.takeIf { !series }) }.filter { it.second > 0 }
+        val found = rate(client.features(q.title, q.year)).ifEmpty { if (q.year != null) rate(client.features(q.title, null)) else emptyList() }
+        val best = found.maxOfOrNull { it.second } ?: return 0 to emptyList()
+        return best to found.filter { it.second == best }.map { it.first.id }.distinct().take(3).flatMap { id ->
+            if (series) client.search(null, null, null, q.season, q.episode, seriesId = id) else client.search(null, null, null, null, null, filmId = id)
+        }
+    }
+
+    /** It was the wrong one. */
+    fun remove(videoUrl: String) { fileFor(videoUrl).delete() }
 
     /** Downloads the subtitle, stores it for this video and returns the file + downloads left today. */
     suspend fun download(sub: OnlineSubtitle, videoUrl: String): Pair<File, Int> {
@@ -93,7 +123,7 @@ class OnlineSubtitleRepository(
             client.download(sub.fileId)
         } catch (e: OpenSubtitlesException) {
             // An expired token: log in again once and retry.
-            if (!e.quotaExceeded && e.message?.contains("log in") == true && settings.openSubtitlesUser.isNotBlank()) {
+            if (!e.quotaExceeded && e.message?.contains("log in") == true && account().first.isNotBlank()) {
                 client.logout(); ensureLoggedIn(); client.download(sub.fileId)
             } else throw e
         }
@@ -106,8 +136,7 @@ class OnlineSubtitleRepository(
 
     private suspend fun ensureLoggedIn() = loginMutex.withLock {
         if (client.token != null) return@withLock
-        val user = settings.openSubtitlesUser
-        val pass = settings.openSubtitlesPassword
+        val (user, pass) = account()
         if (user.isNotBlank() && pass.isNotBlank()) client.login(user, pass)
         // Without a login the API still allows a few anonymous downloads per day.
     }
@@ -122,6 +151,26 @@ class OnlineSubtitleRepository(
     /** Shifts every timestamp of an SRT file by [deltaMs] (subtitle sync), in place. */
     suspend fun shift(file: File, deltaMs: Long) = withContext(Dispatchers.IO) {
         file.writeText(SrtShift.shift(file.readText(), deltaMs))
+    }
+}
+
+/** Tells a film from others with a similar name ("Hail Mary" is not "Project Hail Mary"). */
+object TitleMatch {
+    private val other = Regex("[^\\p{L}\\p{N}\\p{M}]+")
+    private val article = Regex("(?i)^\\s*(the|an?)\\s+")
+
+    /** Letters and digits only: "WALL·E" = "Wall-E". */
+    fun plain(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("[\\u0300-\\u036f]"), "").replace("&", "and").replace(other, "")
+
+    /** 2: the same title, 1: the same but for "The" or in another language, 0: another film. */
+    fun score(q: SubtitleQuery, names: List<String>, otherNames: List<String>, year: Int?): Int {
+        if (q.year != null && year != null && kotlin.math.abs(q.year - year) > 1) return 0
+        val want = plain(q.title)
+        if (want.isEmpty()) return 0
+        if (names.any { plain(it) == want }) return 2
+        val bare = plain(q.title.replace(article, ""))
+        return if ((names + otherNames).any { n -> plain(n.replace(article, "")).let { it.isNotEmpty() && it == bare } }) 1 else 0
     }
 }
 

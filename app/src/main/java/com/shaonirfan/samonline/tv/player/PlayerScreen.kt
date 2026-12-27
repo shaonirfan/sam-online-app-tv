@@ -365,6 +365,7 @@ fun PlayerScreen(onExit: () -> Unit) {
                 val extras = buildList {
                     if (container.onlineSubtitles.isConfigured) add("Search online (English)…" to false)
                     if (controller.hasOnlineSubtitle) add("Subtitle sync…" to false)
+                    if (controller.hasOnlineSubtitle) add("Remove the online subtitle" to false)
                     add("Explain in Bangla (Gemini)" to (controller.explain.language == "Bangla"))
                     add("Explain in English (Gemini)" to (controller.explain.language == "English"))
                     if (controller.explain.language.isNotEmpty()) add("Explanation off" to false)
@@ -386,6 +387,7 @@ fun PlayerScreen(onExit: () -> Unit) {
                             "Explain in Bangla (Gemini)" -> explain("Bangla")
                             "Explain in English (Gemini)" -> explain("English")
                             "Explanation off" -> explain("")
+                            "Remove the online subtitle" -> { controller.removeOnlineSubtitle(); dialog = PlayerDialog.NONE }
                             null -> { controller.selectText(controller.textOptions()[i]); dialog = PlayerDialog.NONE }
                             "Subtitle sync…" -> dialog = PlayerDialog.SYNC
                             else -> dialog = PlayerDialog.ONLINE

@@ -506,6 +506,7 @@ export class PlayerScreen {
     const labels = disambiguate(tracks.map((t) => t.label));
     tracks.forEach((t, i) => { t.label = labels[i]; opts.push(t); });
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
+    if (this.onlineSub) opts.push({ label: 'Remove the online subtitle', go: () => this.dropOnline() });
     opts.push({ label: 'From phone…', go: () => this.phoneMenu() });
     if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
     const x = this.explain.language;
@@ -573,7 +574,7 @@ export class PlayerScreen {
     closeModal(wait);
     if (!subs.length) { this.onlineFailed(new Error('No English subtitles found online for this video.')); return; }
     const n = (x) => (x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1000 ? (x / 1000).toFixed(1) + 'k' : x);
-    listDialog('English subtitles online', subs.map((s) => ({ label: (s.exact ? '✓ Exact match · ' : '') + s.release.slice(0, 70) + (s.sdh ? ' · SDH' : '') + ' · ' + n(s.downloads) + ' downloads' })), async (i) => {
+    listDialog(subs[0].other ? 'None for this film. Similar names:' : 'English subtitles online', subs.map((s) => ({ label: (s.exact ? '✓ Exact match · ' : '') + (s.other ? s.other + ' · ' : '') + s.release.slice(0, s.other ? 40 : 70) + (s.sdh ? ' · SDH' : '') + ' · ' + n(s.downloads) + ' downloads' })), async (i) => {
       let on = true;
       const w = messageDialog('Downloading subtitle…', subs[i].release, [], () => { on = false; });
       try {
@@ -586,6 +587,15 @@ export class PlayerScreen {
         toast('Subtitle added' + (r.remaining >= 0 ? ' · ' + r.remaining + ' downloads left today' : ''), 4000);
       } catch (e) { closeModal(w); if (on && !this.dead) this.onlineFailed(e); }
     });
+  }
+  /** It was the wrong one: forget it, and go back to what the video itself has. */
+  dropOnline() {
+    online.removeOnline(this.item.url);
+    this.onlineSub = null; this.subPicked = 0;
+    this.pick({ kind: 'off' });
+    this.autoSubtitle();
+    this.explain.restart();
+    toast('Online subtitle removed');
   }
   onlineFailed(e) {
     messageDialog('Online subtitles', e.message + (e.quota ? ' Log in under Settings → Subtitles account for 20 downloads a day.' : ''), [{ label: 'Close', icon: 'close' }]);
