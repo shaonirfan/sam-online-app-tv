@@ -136,7 +136,13 @@ try:
         key("c"); nap(300); grab("12-subtitles"); page.locator('.side button[title="Later"]').click(); nap(300); check("subtitle timing", abs(prop("sub-delay") - .1) < .01, prop("sub-delay")); key("Escape")
         # Gemini explains the subtitle inside the film
         key("c"); nap(300); click('.side .seg button:has-text("Bangla")'); nap(400); check("asks for a key first", "Gemini API key" in text("dialog h2"), text("dialog")); page.keyboard.type("wrong-key"); key("Enter"); nap(1200); grab("12b-key"); check("a wrong key is refused", "accept this API key" in text("dialog .msg"), text("dialog"))
-        page.keyboard.press("Control+a"); page.keyboard.type("good-key-0123"); key("Enter"); wait("/সে মারা গেছে/.test(document.querySelector('.explain').innerText)"); nap(300); grab("12c-explained"); check("explanation over the film, with the film's own subtitle", "Kick the bucket" in text(".explain") and "Line" in (prop("sub-text") or ""), text(".explain")); check("panel shows how far it is", re.search(r"Explaining in Bangla: \d+ of 110 lines|Explanation ready", text(".exstate")) is not None, text(".exstate"))
+        page.keyboard.press("Control+a"); page.keyboard.type("good-key-0123"); key("Enter"); wait("/সে মারা গেছে/.test(document.querySelector('.explain').innerText)"); nap(300); grab("12c-explained"); 
+        def both():  # between two lines there is a moment without any
+            for _ in range(20):
+                if "Kick the bucket" in text(".explain") and "Line" in (prop("sub-text") or ""): return True
+                nap(100)
+        check("explanation over the film, with the film's own subtitle", both(), (text(".explain"), prop("sub-text")))
+        check("panel shows how far it is", re.search(r"Explaining in Bangla: \d+ of 110 lines|Explanation ready", text(".exstate")) is not None, text(".exstate"))
         wait("/saved in Downloads/.test(document.querySelector('.exstate').innerText)", 60000); sf = Path.home() / ("Downloads" if WIN or (Path.home() / "Downloads").exists() else "") / "SAM Online TV" / "Hevc.Film.(2024).1080p_explained.bn.srt"; body = sf.read_text("utf-8-sig") if sf.exists() else ""; check("saved as .srt in Downloads", body.startswith("1\n00:00:00,") and body.count("💡 সে মারা গেছে") == 110 and "Line 110" in body, (sf, body[:200])); grab("12d-saved")
         key("Escape"); page.mouse.move(500, 300); page.mouse.move(520, 320); key("ArrowRight"); nap(200); grab("12e-both"); o = page.evaluate("(()=>{const r=s=>document.querySelector(s).getBoundingClientRect(),a=r('.explain'),b=r('.osd');return [a.bottom,b.top,r('.ptop').bottom,a.top]})()"); check("texts don't cover each other", o[1] >= o[0] and o[3] >= o[2], o)
         key("c"); nap(300); click('.side .seg button:has-text("Off")'); nap(500); check("explanation off", text(".explain") == "" and "Line" in (prop("sub-text") or ""), text(".explain")); key("Escape")
