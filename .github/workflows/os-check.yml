@@ -1,0 +1,14 @@
+name: OpenSubtitles check
+on:
+  push:
+    branches: [ os-check ]
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          OS_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+        run: python3 tools/os_check.py
