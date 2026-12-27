@@ -14,6 +14,9 @@ The files aren't signed, so Windows may show "Windows protected your PC": **More
 - **Built-in** (mpv): HEVC, AV1, AC3, DTS, TrueHD, styled and picture subtitles; speed, picture and sound settings, playlist, frame pictures, playback information.
 - **PotPlayer**, if it's installed: *Open in PotPlayer* on any title, or always, with Settings → Video player. Episodes go in as a playlist, and your place is saved while PotPlayer plays.
 
+## Bars
+While a video plays the picture stays clear: pausing and jumping only show a line of text. The title bar comes when the pointer is at the top edge, the controls when it is at the bottom edge.
+
 ## Keyboard
 F1 lists every shortcut. The main ones: Space, ← → (jump), ↑ ↓ (volume), F (full screen), C / A (subtitles, audio), N / P (episodes), [ ] (speed), Ctrl+F (search), Alt+← (back). Right-click anything for more.
 

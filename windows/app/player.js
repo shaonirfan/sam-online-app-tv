@@ -71,7 +71,11 @@ export class Player {
     this.bar.addEventListener('pointerdown', (e) => { if (e.button || !this.engine.started) return; this.bar.setPointerCapture(e.pointerId); this.drag = at(e) * this.engine.duration; this.paintTime(); });
     this.bar.addEventListener('pointerup', () => { if (this.drag == null) return; const to = this.drag; this.drag = null; this.seek(to); });
     let last = [0, 0], single = 0;
-    this.el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - last[0]) + Math.abs(e.clientY - last[1]) > 2) { last = [e.clientX, e.clientY]; this.wake(); } });
+    this.el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - last[0]) + Math.abs(e.clientY - last[1]) > 2) { last = [e.clientX, e.clientY]; this.shownAt = Date.now(); this.near(e.clientY < 72 ? 'top' : e.clientY > innerHeight - 110 ? 'bottom' : null); } });
+    document.documentElement.addEventListener('pointerleave', this.pl = () => this.near(null));
+    // With the keyboard (Tab) the bar comes too. A clicked button lets go, or it would keep a ring around it.
+    this.el.addEventListener('focusin', (e) => { const b = e.target.closest('.ptop,.pbottom'); if (b && e.target.matches(':focus-visible')) { this.shownAt = Date.now(); this.near(b === this.top ? 'top' : 'bottom'); } });
+    this.el.addEventListener('click', (e) => { const b = e.target.closest('.ptop button,.pbottom button'); if (b && e.detail) b.blur(); });
     this.stage.addEventListener('click', (e) => { if (menuOpen() || this.skipClick) return; if (!this.side.hidden) { this.panel(null); return; } clearTimeout(single); if (e.detail < 2) single = setTimeout(() => this.toggle(), 220); });
     document.addEventListener('pointerdown', this.pd = () => { this.skipClick = menuOpen(); }, true);
     this.stage.addEventListener('dblclick', () => { clearTimeout(single); sam.window('fullscreen'); });
@@ -79,10 +83,21 @@ export class Player {
     this.el.addEventListener('wheel', (e) => { if (e.target.closest('.side')) return; this.volume(pref.volume + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
   }
 
-  /** Shows the controls; they leave again when the pointer rests. */
-  wake() { this.shownAt = Date.now(); if (!this.el.classList.contains('on')) { this.el.classList.add('on'); this.raise(); } }
-  raise() { const up = this.el.classList.contains('on') && pref.subPos > 82; if (up !== this.up) { this.up = up; set('sub-pos', up ? 82 : pref.subPos); } }
-  say(text) { this.osd.textContent = text; this.osd.classList.add('on'); clearTimeout(this.osdT); this.osdT = setTimeout(() => this.osd.classList.remove('on'), 1100); }
+  /** Each bar is there only while the pointer is at its edge; everything else just shows a line of text. */
+  near(edge) {
+    if (this.drag != null || (!edge && this.held)) return;
+    if (edge === this.edge) return;
+    this.edge = edge;
+    this.el.classList.toggle('top', edge === 'top'); this.el.classList.toggle('bottom', edge === 'bottom');
+    this.raise();
+    if (edge) this.paint();
+  }
+  /** A menu or panel is open: what it was opened from stays. */
+  get held() { return !this.side.hidden || menuOpen() || !!document.querySelector('dialog'); }
+  raise() { const up = this.edge === 'bottom' && pref.subPos > 82; if (up !== this.up) { this.up = up; set('sub-pos', up ? 82 : pref.subPos); } }
+  say(text, ms) { this.osd.textContent = text; this.osd.classList.add('on'); clearTimeout(this.osdT); this.osdT = setTimeout(() => this.osd.classList.remove('on'), ms || 1500); }
+  /** "13:45 / 2:29:48" */
+  where() { const d = this.engine.duration; return clock(this.engine.time) + (d ? ' / ' + clock(d) : ''); }
   wait(b) { this.waiting = b; this.spin.classList.toggle('on', b); }
 
   // ---------------------------------------------------------------- opening
@@ -97,14 +112,14 @@ export class Player {
     const gen = this.gen = (this.gen || 0) + 1;
     Object.assign(this, { index: i, picked: false, offset: 0, folder: [], added: {}, online: null, drag: null, openedAt: Date.now(), start: start || 0, over: false, error: null });
     this.err.hidden = this.upnext.hidden = true; clearInterval(this.count);
-    this.wait(true); this.wake();
+    this.wait(true);
     const it = this.item, dir = it.parentUrl || it.url.replace(/[^/]*$/, '');
     try { this.versions = versionsOf(dir, decode(lastSegment(dir))); } catch (e) { this.versions = []; }
     this.marks.replaceChildren();
     this.paint();
     sam.window('title', it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title) ? it.seriesTitle + ' ' + it.title : it.title);
     this.engine.open(it.url, start || 0, { speed: this.engine.p.speed || 1 });
-    if (start > 10000) this.say('Resumed at ' + clock(start));
+    this.say(this.name.textContent + (start > 10000 ? '\nResumed at ' + clock(start) : ''), 3500);
     const [own, folder] = await Promise.all([online.cachedOnline(it.url), findSubtitles(it.url)]);
     if (gen !== this.gen || this.dead) return;
     this.online = own || null; this.folder = folder; this.known = gen;
@@ -123,8 +138,7 @@ export class Player {
     this.over = true;
     this.save(true);
     if (this.index >= this.queue.length - 1) { this.exit(); return; }
-    this.wake();
-    if (!store.settings.autoplayNext) { this.paint(); return; }
+    if (!store.settings.autoplayNext) { this.paint(); this.say('Finished. Press Space to watch it again, N for the next episode', 8000); return; }
     let s = 8;
     const c = h('span', 'Next episode in 8');
     this.upnext.replaceChildren(c, h('b', this.queue[this.index + 1].title), h('div.dbtns', [button('Cancel', null, () => { clearInterval(this.count); this.upnext.hidden = true; }), button('Play now', 'play', () => this.go(1), 'primary')]));
@@ -137,7 +151,7 @@ export class Player {
     const at = this.readyGen === this.gen ? this.engine.time : this.start;
     app.lastError = code + ', ' + decode(lastSegment(this.item.url));
     this.save();
-    this.error = code; this.openedAt = 0; this.wait(false); this.panel(null); this.wake();
+    this.error = code; this.openedAt = 0; this.wait(false); this.panel(null);
     const others = this.versions.filter((v) => !this.item.url.startsWith(v.url));
     this.err.replaceChildren(h('h2', "This video didn't play"), h('p', explain(code)), h('div.dbtns', [button('Back', null, () => this.exit()), app.pot.path && button('Open in PotPlayer', 'external', () => this.hand()), others.length && button('Other version', 'server', (e) => this.versionMenu(e.currentTarget)), button('Try again', 'refresh', () => this.load(this.index, at), 'primary')].filter(Boolean)));
     this.err.hidden = false;
@@ -155,23 +169,24 @@ export class Player {
     const e = this.engine, n = this.n = (this.n || 0) + 1;
     if (this.openedAt && Date.now() - this.openedAt > 40000) { this.failed('SLOW'); return; }
     if (e.playing && n % 25 === 0) this.save();
-    const on = this.el.classList.contains('on');
-    if (on) this.paintTime();
+    if (this.edge) this.paintTime();
     if (!this.stat.hidden && n % 5 === 0) this.paintStats();
-    if (on && e.playing && this.drag == null && this.side.hidden && !menuOpen() && !document.querySelector('dialog') && Date.now() - this.shownAt > 2600 && !this.bottom.matches(':hover') && !this.top.matches(':hover')) { this.el.classList.remove('on'); this.raise(); }
-    this.el.classList.toggle('idle', !this.el.classList.contains('on'));
+    // A pointer left lying still goes away, and on a playing video so does the bar under it.
+    const rest = Date.now() - this.shownAt, quietly = e.playing && this.drag == null && !this.held;
+    if (this.edge && quietly && rest > 5000) this.near(null);
+    this.el.classList.toggle('idle', quietly && !this.edge && rest > 2600);
   }
   changed(name) {
-    if (name === 'pause') { this.save(); if (this.engine.p.pause) this.wake(); }
+    if (name === 'pause') { this.save(); }
     if (name === 'duration' || name === 'chapter-list') this.chapters();
     if (name === 'track-list' && !this.side.hidden && (this.open === 'subs' || this.open === 'audio')) this.paintPanel();
     if (name !== 'demuxer-cache-time' && name !== 'cache-buffering-state') this.paint();
   }
 
   // ---------------------------------------------------------------- actions
-  toggle() { if (this.over) { this.load(this.index, 0); return; } if (this.readyGen !== this.gen || this.error) return; this.engine.pause(this.engine.playing); this.say(this.engine.playing ? 'Play' : 'Pause'); }
-  seek(ms) { const d = this.engine.duration; if (this.readyGen !== this.gen || this.over || this.error) return; this.engine.seek(Math.max(0, d ? Math.min(ms, d - 1000) : ms)); this.wake(); this.paintTime(); }
-  jump(s) { if (this.readyGen !== this.gen) return; this.seek(this.engine.time + s * 1000); this.say((s > 0 ? '+' : '−') + Math.abs(s) + ' s   ' + clock(this.engine.time)); }
+  toggle() { if (this.over) { this.load(this.index, 0); return; } if (this.readyGen !== this.gen || this.error) return; this.engine.pause(this.engine.playing); this.say((this.engine.playing ? 'Play   ' : 'Pause   ') + this.where()); }
+  seek(ms) { const d = this.engine.duration; if (this.readyGen !== this.gen || this.over || this.error) return; this.engine.seek(Math.max(0, d ? Math.min(ms, d - 1000) : ms)); this.say(this.where()); this.paintTime(); }
+  jump(s) { if (this.readyGen !== this.gen) return; this.seek(this.engine.time + s * 1000); this.say((s > 0 ? '+' : '−') + Math.abs(s) + ' s   ' + this.where()); }
   go(d) { const i = this.index + d; if (i < 0 || i >= this.queue.length) return; const p = store.progressFor(this.queue[i].url); this.load(i, store.inProgress(p) ? p.pos : 0); if (this.open === 'list') this.paintPanel(); }
   volume(v, quietly) { pref.volume = Math.max(0, Math.min(130, Math.round(v))); pref.mute = false; savePref(); set('volume', pref.volume); set('mute', false); this.paint(); if (!quietly) this.say('Volume ' + pref.volume + '%'); }
   mute() { pref.mute = !pref.mute; savePref(); set('mute', pref.mute); this.paint(); this.say(pref.mute ? 'Muted' : 'Volume ' + pref.volume + '%'); }
@@ -241,7 +256,7 @@ export class Player {
     menu(at, [{ label: this.engine.playing ? 'Pause' : 'Play', note: 'Space', go: () => this.toggle() }, this.queue.length > 1 && { label: 'Next episode', note: 'N', disabled: this.index >= this.queue.length - 1, go: () => this.go(1) }, '-', { label: 'Subtitles', note: 'C', go: () => this.panel('subs') }, { label: 'Audio', note: 'A', go: () => this.panel('audio') }, { label: 'Picture', go: () => this.panel('picture') }, this.queue.length > 1 && { label: 'Playlist', note: 'L', go: () => this.panel('list') }, '-',
       { label: 'Save a picture of this frame', note: 'S', go: () => this.shot() }, { label: 'Repeat a section', note: 'R', go: () => this.loop() }, { label: 'Playback information', note: 'I', go: () => this.stats() }, { label: this.pinned ? 'Stop keeping on top' : 'Keep on top', note: 'T', go: () => this.pin() }, '-', app.pot.path && { label: 'Continue in PotPlayer', go: () => this.hand() }, { label: 'Copy link', go: () => app.copy(this.item.url) }, { label: 'Keyboard shortcuts', note: 'F1', go: () => app.shortcuts() }, { label: 'Full screen', note: 'F', go: () => sam.window('fullscreen') }]);
   }
-  panel(name) { this.open = name && this.open !== name ? name : null; this.side.hidden = !this.open; if (this.open) { this.paintPanel(); this.wake(); } this.paint(); }
+  panel(name) { this.open = name && this.open !== name ? name : null; this.side.hidden = !this.open; if (this.open) this.paintPanel(); this.paint(); }
   paintPanel() {
     const top = this.side.scrollTop, head = (t) => h('header', [h('h2', t), iconButton('close', 'Close', () => this.panel(null), 'small')]);
     const choice = (label, on, go, note) => h('button.opt' + (on ? '.on' : ''), { onclick: go, title: label }, [h('span.radio'), h('span', label), note && h('small', note)]);
@@ -355,6 +370,7 @@ export class Player {
     this.dead = true;
     closeMenu(); clearInterval(this.timer); clearInterval(this.count);
     document.removeEventListener('pointerdown', this.pd, true);
+    document.documentElement.removeEventListener('pointerleave', this.pl);
     this.engine.close();
     if (this.pinned) sam.window('ontop', false);
     sam.window('title', '');
