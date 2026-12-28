@@ -97,6 +97,10 @@ export async function gather(jobs) {
   return good;
 }
 
+let virtual = () => null;
+/** Addresses that aren't folders on a server: fn(url) -> Promise(entries), or null for all others. */
+export const setVirtual = (fn) => { virtual = fn; };
+
 /** The saved listing of any age (memory, then disk), or null. No network. */
 export async function saved(url) {
   const base = folderUrl(url), roots = rootsOf(base);
@@ -116,6 +120,7 @@ export async function saved(url) {
 export async function list(url, opt) {
   opt = opt || {};
   const base = folderUrl(url);
+  if (!opt.cacheOnly) { const v = virtual(base); if (v) return v; }
   if (opt.cacheOnly) {
     const s = await saved(base);
     if (!s) throw new Error('Not saved yet');

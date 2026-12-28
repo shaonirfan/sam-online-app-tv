@@ -11,14 +11,16 @@ import { onState, state as index, warmUp } from '../../tizen/src/search.js';
 import { pruneListings } from '../../tizen/src/store.js';
 import { request } from '../../tizen/src/http.js';
 import { setSources, sources } from '../../tizen/src/servers.js';
+import * as natural from '../../tizen/src/natural.js';
+import { allowed, setup as setupNatural } from './natural.js';
 import { app } from './app.js';
 import { Player } from './player.js';
-import { FolderPage, HistoryPage, HomePage, LibraryPage, MyListPage, SearchPage, SettingsPage } from './pages.js';
+import { FolderPage, HistoryPage, HomePage, LibraryPage, MyListPage, NaturalPage, SearchPage, SettingsPage } from './pages.js';
 import { categories, setWatched, watched } from './library.js';
 import { closeMenu, dialog, button, h, icon, iconButton, menu, menuOpen, notice, number, reason } from './ui.js';
 
 if (window.SAM_PREVIEW) { const p = JSON.parse(JSON.stringify(window.SAM_PREVIEW)); setSources(p.categories); if (p.circleApi) setCircleApi(p.circleApi); if (p.gemini) setGemini(p.gemini); if (p.os) configure(p.os); }
-const root = document.documentElement, KINDS = { home: HomePage, library: LibraryPage, folder: FolderPage, search: SearchPage, mylist: MyListPage, history: HistoryPage, settings: SettingsPage };
+const root = document.documentElement, KINDS = { home: HomePage, library: LibraryPage, natural: NaturalPage, folder: FolderPage, search: SearchPage, mylist: MyListPage, history: HistoryPage, settings: SettingsPage };
 let trail = [], at = -1, player = null;
 if (store.settings.skip == null) store.settings.skip = 10;
 if (store.settings.player == null) store.settings.player = 'app';
@@ -33,10 +35,11 @@ document.getElementById('app').append(
   h('div.right', [h('header.toolbar', [back, fwd, again, h('label.search', [icon('search', 16), search, clear])]), main]),
   h('footer.status', [bar.servers, bar.index, h('span.grow'), bar.pot, bar.update]));
 const movies = categories.filter((c) => !c.isSeries), series = categories.filter((c) => c.isSeries);
-nav.append(link('Home', 'home', 'home'), link('My list', 'list', 'mylist'), link('History', 'history', 'history'), h('h3', 'Movies'), ...movies.map((c) => link(c.name, 'film', 'library', c)), ...(series.length ? [h('h3', 'Series'), ...series.map((c) => link(c.name, 'tv', 'library', c))] : []));
+nav.append(link('Home', 'home', 'home'), link('My list', 'list', 'mylist'), link('History', 'history', 'history'), h('h3', 'Movies'), ...movies.map((c) => link(c.name, 'film', 'library', c)), ...(series.length ? [h('h3', 'Series'), ...series.map((c) => link(c.name, 'tv', 'library', c))] : []),
+  h('h3', 'Natural BD'), link('Movies', 'film', 'natural', { id: 'movie' }), link('Series', 'tv', 'natural', { id: 'series' }));
 
 function paintFrame() {
-  const p = app.page(), id = p && (p.name === 'library' ? 'library:' + p.id : p.name);
+  const p = app.page(), id = p && (p.name === 'library' || p.name === 'natural' ? p.name + ':' + p.id : p.name);
   document.querySelectorAll('.nav').forEach((n) => { const on = n.dataset.id === id; n.classList.toggle('on', on); if (on) n.scrollIntoView({ block: 'nearest' }); });
   back.disabled = at < 1; fwd.disabled = at >= trail.length - 1; again.disabled = !(p && p.reload);
   clear.hidden = !search.value;
@@ -55,7 +58,7 @@ Object.assign(app, {
   go(name, arg) {
     closeMenu();
     const now = app.page();
-    if (now && now.name === name && name !== 'folder' && (name !== 'library' || now.id === arg.id)) { now.el.scrollTop = 0; return; }
+    if (now && now.name === name && name !== 'folder' && ((name !== 'library' && name !== 'natural') || now.id === arg.id)) { now.el.scrollTop = 0; return; }
     const p = new KINDS[name](arg);
     trail.splice(at + 1).forEach((x) => x.destroy && x.destroy());
     trail.push(p);
@@ -66,7 +69,7 @@ Object.assign(app, {
   back() { if (at > 0) { const now = app.page(); at--; show(app.page(), now); } },
   forward() { if (at < trail.length - 1) { const now = app.page(); at++; show(app.page(), now); } },
   searchText(q) { if (document.activeElement !== search) search.value = q; clear.hidden = !search.value; },
-  copy(text) { sam.window('copy', text); notice('Copied'); },
+  async copy(text) { try { sam.window('copy', await natural.realUrl(text)); notice('Copied'); } catch (e) { notice(reason(e), 5000); } },
 
   // ---------------------------------------------------------------- opening and playing
   open(item) { if (item.isVideo) app.playItem(item); else app.go('folder', item); },
@@ -76,6 +79,8 @@ Object.assign(app, {
   async resume(p) { app.play(await catalog.siblingsPlan(p.url, p.seriesTitle, p.poster)); },
   /** how: 'pot' or 'app'; otherwise the player chosen in Settings. */
   async play(plan, how) {
+    const first = plan.queue[plan.index].url;
+    if (natural.isNatural(first) && !plan.allowed) { try { await allowed(first, () => app.play({ ...plan, allowed: true }, how)); } catch (e) { notice(reason(e), 6000); } return; }
     if ((how || store.settings.player) === 'pot' && app.pot.path) { if (await app.potPlay(plan)) return; if (how) return; }
     if (player) return;
     player = new Player(plan, () => { if (!player) return; player.close(); document.getElementById('player').replaceChildren(); player = null; root.classList.remove('playing'); if (app.full && !app.wasFull) sam.window('fullscreen', false); show(app.page()); });
@@ -92,17 +97,19 @@ Object.assign(app, {
       !opt.short && { label: p ? 'Resume' : 'Play', go: () => (p ? app.resume(p) : app.playItem(item)) }, !opt.short && app.pot.path && { label: 'Open in PotPlayer', go: async () => (p ? app.play(await catalog.siblingsPlan(p.url, p.seriesTitle, p.poster), 'pot') : app.playItem(item, 'pot')) }, !opt.short && !item.isVideo && { label: 'Details', go: () => app.go('folder', item) }, !opt.short && '-',
       { label: saved ? 'Remove from my list' : 'Add to my list', go: () => { app.toggleList(item); refresh(); } },
       p && { label: watched(p.url) ? 'Mark as unwatched' : 'Mark as watched', go: () => { if (watched(p.url)) store.removeProgress(p.url); else store.saveProgress({ ...p, pos: p.dur }); refresh(); } }, p && { label: 'Remove from history', go: () => { store.removeProgress(p.url); refresh(); } }, '-',
-      !/\.merged\//.test(item.url) && { label: 'Open folder in browser', go: () => sam.window('browse', item.isVideo ? item.url.replace(/[^/]*$/, '') : item.url) }, { label: 'Copy link', go: () => app.copy(item.url) },
+      !/\.merged\/|natural\.sam\//.test(item.url) && { label: 'Open folder in browser', go: () => sam.window('browse', item.isVideo ? item.url.replace(/[^/]*$/, '') : item.url) }, !natural.isNatural(item.url) && { label: 'Copy link', go: () => app.copy(item.url) },
     ].filter(Boolean));
   },
 
   // ---------------------------------------------------------------- PotPlayer
   async potPlay(plan) {
-    const items = plan.queue.slice(plan.index), it = items[0];
+    let items = plan.queue.slice(plan.index);
+    const it = items[0], ours = {};
     if (potOff) { notice('PotPlayer is already playing a video from here. Close it first.', 5000); return false; }
     const last = {}, save = () => Object.keys(last).forEach((url) => { const q = items.find((i) => i.url === url), l = last[url]; if (q && l.pos >= 3000) store.saveProgress({ url, title: q.title, seriesTitle: q.seriesTitle, parentUrl: q.parentUrl, poster: q.poster, pos: l.pos, dur: l.dur, at: l.at }); });
     potOff = sam.onPot((e) => {
       if (e.closed) { potOff(); potOff = null; save(); bar.pot.replaceChildren(); if (!player && app.page().shown) app.page().shown(); return; }
+      e = { ...e, url: ours[e.url] || e.url };
       // PotPlayer went on to another episode: one that was nearly over counts as finished.
       Object.keys(last).forEach((url) => { const l = last[url]; if (url !== e.url && l.pos < l.dur && l.dur - l.pos < 8000) l.pos = l.dur; });
       last[e.url] = { pos: e.pos, dur: e.dur, at: Date.now() };
@@ -111,7 +118,11 @@ Object.assign(app, {
     bar.pot.replaceChildren(icon('external', 13), ' Playing in PotPlayer: ' + displayTitle(it.seriesTitle || it.title));
     try {
       const want = store.settings.subtitleLanguage, sub = plan.sub || (want && ((await findSubtitles(it.url)).find((s) => s.lang === want || s.lang === 'und') || {}).url);
-      await sam.pot('play', { items: items.map((i) => ({ url: i.url, title: (i.seriesTitle && i.seriesTitle !== i.title ? i.seriesTitle + ' ' : '') + i.title })), start: plan.start || 0, sub });
+      // Natural BD's episodes: the real link of each; one that can't be had now is left out.
+      const real = await natural.realUrls(items.map((i) => i.url));
+      items = items.filter((i, k) => real[k]);
+      real.filter(Boolean).forEach((u, k) => { ours[u] = items[k].url; });
+      await sam.pot('play', { items: items.map((i) => ({ url: Object.keys(ours).find((u) => ours[u] === i.url), title: (i.seriesTitle && i.seriesTitle !== i.title ? i.seriesTitle + ' ' : '') + i.title })), start: plan.start || 0, sub });
       return true;
     } catch (e) { if (potOff) potOff(); potOff = null; bar.pot.replaceChildren(); app.lastError = 'PotPlayer: ' + reason(e); notice("Couldn't open PotPlayer: " + reason(e), 6000); return false; }
   },
@@ -185,6 +196,12 @@ groups.forEach((g) => { g.el = h('span', [g.dot, g.name]); bar.servers.append(g.
 function ping() {
   groups.forEach(async (g) => { const t = Date.now(); const ok = await request(g.url, { timeout: 9000 }).then((r) => r.status < 500, () => false); g.dot.className = 'dot ' + (ok ? 'ok' : 'bad'); g.el.title = ok ? g.name + ' answered in ' + (Date.now() - t) + ' ms' : g.name + " isn't answering"; });
 }
+const nbd = { dot: h('i.dot') };
+bar.servers.append(nbd.el = h('span', [nbd.dot, 'Natural BD']));
+async function pingNatural() {
+  const r = await natural.facets('movie').then(() => natural.account()).then((a) => ['ok', a ? 'Signed in as ' + a.name : 'Answers. Sign in to play its videos'], (e) => ['bad', reason(e)]);
+  nbd.dot.className = 'dot ' + r[0]; nbd.el.title = r[1];
+}
 let shownAt = 0;
 onState((s) => {
   if (s.building && Date.now() - shownAt < 700) return;
@@ -202,6 +219,7 @@ let awake = false;
 setInterval(() => { const on = !!player && player.playing; if (on !== awake) { awake = on; sam.window('awake', on); } }, 500);
 (async () => {
   app.info = await sam.info();
+  setupNatural(app.info.natural);
   app.full = await sam.window('isFullscreen');
   root.classList.toggle('light', !app.info.dark);
   if (app.info.accent) root.style.setProperty('--win', app.info.accent);
@@ -209,7 +227,7 @@ setInterval(() => { const on = !!player && player.playing; if (on !== awake) { a
   await Promise.all([store.loadPosters(), catalog.loadSavedRows()]);
   app.go('home');
   warmUp(4000);
-  ping(); setInterval(ping, 120000);
+  ping(); pingNatural(); setInterval(() => { ping(); pingNatural(); }, 120000);
   setTimeout(() => { app.checkUpdate(false); pruneListings(4000); }, 6000);
   setInterval(() => app.checkUpdate(false), 6 * 36e5);
 })();

@@ -20,6 +20,9 @@ export function mergeTitles(items) {
   return out;
 }
 
+/** A copy found some other way than in a listing. */
+export function addCopy(name, url, isSeries) { const k = keyOf(name, isSeries); if (k) (known[k] = known[k] || {})[folderUrl(url)] = name; }
+
 let indexLookup = () => [];
 /** The search index knows every copy: fn(titleKey, isSeries) -> [{title, url}] */
 export const setIndexLookup = (fn) => { indexLookup = fn; };
@@ -42,7 +45,7 @@ export function versionsOf(url, name) {
     indexLookup(k.slice(2), !!(s && s.isSeries)).forEach((e) => { all[folderUrl(e.url)] = e.title; });
   }
   all[u] = all[u] || name || decode(lastSegment(u));
-  const order = (x) => { const c = sourceFor(x); return c ? c.shown.members.indexOf(c) : 9; };
+  const order = (x) => { const c = sourceFor(x); return c ? (c.natural ? 8 : c.shown.members.indexOf(c)) : 9; };
   const out = sortBy(Object.keys(all), (a, b) => order(a) - order(b) || naturalCompare(b, a)).map((x) => ({ url: x, title: all[x], label: versionLabel(all[x], x), server: serverName(x) }));
   // Two copies with the same label stay apart by number.
   const n = {};

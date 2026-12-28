@@ -167,7 +167,11 @@ export function hashOf(size, head, tail) {
   return limbs.reverse().map((v) => ('000' + v.toString(16)).slice(-4)).join('');
 }
 
-export async function movieHash(url) {
+let realUrl = async (url) => url;
+/** For videos whose address here isn't the one they are played from. */
+export const setRealUrl = (fn) => { realUrl = fn; };
+export async function movieHash(address) {
+  const url = await realUrl(address);
   const CHUNK = 65536;
   const h = await request(url, { method: 'HEAD', timeout: 8000 });
   const size = +h.header('Content-Length');

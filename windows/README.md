@@ -1,6 +1,6 @@
 # SAM Online TV for Windows
 
-DHAKA-FLIX and CircleFTP in one library, as a desktop program for Windows 10 / 11 (64-bit), with its own interface and player.
+DHAKA-FLIX, CircleFTP and Natural BD in one library, as a desktop program for Windows 10 / 11 (64-bit), with its own interface and player.
 
 ## Install
 From [Releases](https://github.com/shaonirfan/sam-online-app-tv/releases), the newest **windows-v…**:
@@ -14,6 +14,11 @@ The files aren't signed, so Windows may show "Windows protected your PC": **More
 - **Built-in** (mpv): HEVC, AV1, AC3, DTS, TrueHD, styled and picture subtitles; speed, picture and sound settings, playlist, frame pictures, playback information.
 - **Explain with Gemini** (Subtitles panel): what difficult English lines mean, in Bangla or English, as a second subtitle; saved as `Downloads\SAM Online TV\<video>_explained.bn.srt`. Uses your own key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey), kept on the computer. In the built-in player only.
 - **PotPlayer**, if it's installed: *Open in PotPlayer* on any title, or always, with Settings → Video player. Episodes go in as a playlist, and your place is saved while PotPlayer plays.
+
+## Natural BD
+Its movies and series have their own lists in the sidebar, are found by the search, and show up among the versions of titles the other servers have too. While playing, the server button switches between its servers; when one fails, the next is tried. Its subtitle files are used as well, also for *Explain with Gemini*.
+
+It opens only on the site's partner internet lines, and gives videos only to people with an account: the app shows a code, you enter it at naturalbd.com/link. No password comes into the app. This uses the site's own web API, so a change there can break it. Live TV isn't included.
 
 ## Bars
 In full screen the picture stays clear: pausing and jumping only show a line of text. The title bar comes when the pointer is at the top edge, the controls when it is at the bottom edge. In a window both come with any movement of the pointer and leave when it rests.

@@ -67,6 +67,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .problem { max-width: 460px; margin: 90px auto; text-align: center; color: var(--dim); } .problem h2 { font-size: 16px; color: var(--text); margin-bottom: 6px; } .dbtns { display: flex; gap: 8px; justify-content: center; margin-top: 18px; }
 .busy { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 60px 0; color: var(--dim); }
 
+.code { margin: 4px 0 14px; font-size: 34px; font-weight: 600; letter-spacing: .22em; font-variant-numeric: tabular-nums; user-select: text; } .end { padding: 24px 0; text-align: center; color: var(--dim); }
 /* one title */
 .title { display: flex; gap: 28px; padding: 24px 0 8px; } .poster.large { width: 208px; flex: none; } .about { min-width: 0; padding-top: 4px; } .about h1 { font-size: 26px; user-select: text; }
 .facts { display: flex; flex-wrap: wrap; margin-top: 8px; color: var(--dim); } .facts span + span { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--line); }

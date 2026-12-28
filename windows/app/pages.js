@@ -3,10 +3,12 @@
 import { keyDialog } from './geminikey.js';
 import * as catalog from '../../tizen/src/catalog.js';
 import * as online from '../../tizen/src/opensubtitles.js';
+import * as natural from '../../tizen/src/natural.js';
+import { signIn } from './natural.js';
 import * as store from '../../tizen/src/store.js';
-import { mergedAt, serverName, shownName, sources } from '../../tizen/src/servers.js';
+import { mergedAt, serverName, shownName, sourceFor, sources } from '../../tizen/src/servers.js';
 import { clearListings, forgetMemory } from '../../tizen/src/scraper.js';
-import { decode, displayTitle, folderUrl, lastSegment, parentUrl, year } from '../../tizen/src/names.js';
+import { decode, displayTitle, folderUrl, lastSegment, normalize, parentUrl, titleKey, year } from '../../tizen/src/names.js';
 import { rebuild, search, state as index } from '../../tizen/src/search.js';
 import { SORTS, categories, quality, setWatched, sorted, titlesOf, watched } from './library.js';
 import { VGrid, button, clock, dialog, h, icon, iconButton, menu, notice, number, picker, poster, reason } from './ui.js';
@@ -72,6 +74,9 @@ export class HomePage {
       this.fill(r);
       return r;
     });
+    // Natural BD's newest, right after the first category.
+    this.nbd = [['movie', 'New movies on Natural BD'], ['series', 'New series on Natural BD']].map(([kind, title]) => ({ kind, title, el: h('section.shelf', { hidden: true }) }));
+    if (this.rows[0]) this.rows[0].el.after(...this.nbd.map((r) => r.el)); else this.el.append(...this.nbd.map((r) => r.el));
     this.wait = busy('Reading the servers');
     this.el.append(this.wait);
     this.library();
@@ -101,14 +106,26 @@ export class HomePage {
     }), () => app.go('history'), 'wide');
     this.shelf(this.mine, 'My list', store.getMyList().slice(0, 30).map((i) => card(i)), () => app.go('mylist'));
   }
+  natural() {
+    this.nbd.forEach((r) => natural.browse(r.kind, { sort: 'updated_desc' }, 0, 24).then(({ items }) => {
+      const key = items.map((i) => i.url).join();
+      if (r.key === key) return;
+      r.key = key;
+      this.shelf(r.el, r.title, items.map((i) => card(i, { sub: String(i.y || '') })), () => app.go('natural', { id: r.kind }));
+      if (this.err) this.err.remove();
+      this.wait.hidden = true;
+    }, () => {}));
+  }
   refresh() {
     let failed = 0;
+    this.natural();
     if (this.err) { this.err.remove(); this.err = null; }
     this.wait.hidden = this.rows.some((r) => r.items.length);
     this.rows.forEach((r) => catalog.categoryRow(r.cat).catch(() => []).then((items) => {
       if (items.length) { r.items = items; this.fill(r); } else failed++;
       if (failed === this.rows.length && this.rows.every((x) => !x.items.length)) {
         this.wait.hidden = true;
+        if (this.nbd.some((r) => r.key)) return;
         this.err = problem("Can't reach the servers", 'DHAKA-FLIX and CircleFTP are only available on the SAM Online network. Check that this computer is connected to it.', [button('Try again', 'refresh', () => this.refresh(), 'primary')]);
         this.el.append(this.err);
       }
@@ -161,6 +178,74 @@ export class LibraryPage {
   destroy() { this.list.destroy(); }
 }
 
+// ------------------------------------------------------------------ Natural BD's movies or series
+const NATURAL_SORTS = [['latest', 'Newest release'], ['updated_desc', 'Newly added'], ['popular', 'Popular'], ['rating_desc', 'Best rated']];
+/** Tens of thousands of titles, fetched a page at a time while scrolling. */
+export class NaturalPage {
+  constructor({ id }) {
+    this.name = 'natural'; this.id = id; this.title = id === 'series' ? 'Series on Natural BD' : 'Movies on Natural BD';
+    this.f = { sort: 'latest' };
+    this.el = h('div.page');
+    this.count = h('span.count'); this.body = h('div'); this.end = h('div.end', { hidden: true }, 'Loading more');
+    this.list = new Listing(this.el);
+    const pick = (label, key, all) => picker(label, [['', all]], '', (v) => { this.f[key] = v; this.load(); });
+    this.years = pick('Year', 'year', 'All'); this.genres = pick('Genre', 'genre', 'All'); this.langs = pick('Language', 'language', 'All');
+    let typing = 0;
+    this.find = h('input.filter', { type: 'text', placeholder: 'Search this list', spellcheck: 'false', oninput: () => { clearTimeout(typing); typing = setTimeout(() => { this.f.q = this.find.value.trim(); this.load(); }, 350); } });
+    this.el.append(h('header.bar', [h('h1', this.title), this.count]), h('div.bar.sticky', [this.find, this.years, this.genres, this.langs, picker('Sort', NATURAL_SORTS, 'latest', (v) => { this.f.sort = v; this.load(); }), h('span.grow'), this.list.tools]), this.body, this.list.el, this.end);
+    this.el.addEventListener('scroll', () => this.near(), { passive: true });
+    this.load();
+    this.filters();
+  }
+  async filters() {
+    const f = await natural.facets(this.id).catch(() => null), opts = (l) => [['', 'All']].concat((l || []).map((v) => [v, String(v)]));
+    if (!f || this.dead) return;
+    this.ready = true;
+    this.years.setOptions(opts(f.years), this.f.year || ''); this.genres.setOptions(opts(f.genres), this.f.genre || '');
+    this.langs.setOptions(opts((f.languages || []).filter((l) => l.length > 2)), this.f.language || '');
+  }
+  async load() {
+    const run = this.run = {};
+    this.items = []; this.next = 0; this.more = false; this.end.hidden = true;
+    this.body.replaceChildren(busy('Reading the list')); this.list.el.hidden = true;
+    try {
+      const r = await natural.browse(this.id, this.f, 0);
+      if (this.run !== run || this.dead) return;
+      Object.assign(this, { items: r.items, next: r.next, more: r.more });
+      this.count.textContent = plural(r.count, 'title');
+      this.body.replaceChildren(...(r.items.length ? [] : [problem('Nothing matches', 'Change or clear the filters to see more titles.')]));
+      this.list.el.hidden = !r.items.length;
+      this.el.scrollTop = 0;
+      this.list.set(r.items);
+      if (!this.ready) this.filters();
+      this.near();
+    } catch (e) {
+      if (this.run !== run || this.dead) return;
+      this.count.textContent = '';
+      this.body.replaceChildren(problem("Can't open Natural BD", reason(e), [button('Try again', 'refresh', () => this.load(), 'primary')]));
+    }
+  }
+  /** Close to the end: the next page. */
+  async near() {
+    if (!this.more || this.busy || !this.el.isConnected || this.el.scrollTop + this.el.clientHeight * 2 < this.el.scrollHeight) return;
+    const run = this.run;
+    this.busy = true; this.end.hidden = false;
+    let r = null;
+    try { r = await natural.browse(this.id, this.f, this.next); } catch (e) { /* asked again on the next scroll */ }
+    this.busy = false; this.end.hidden = true;
+    if (this.dead) return;
+    if (r && this.run === run) {
+      const have = new Set(this.items.map((i) => i.url));
+      this.items = this.items.concat(r.items.filter((i) => !have.has(i.url))); this.next = r.next; this.more = r.more;
+      this.list.grid.more(this.items);
+    }
+    if (r) this.near();
+  }
+  shown() { this.list.grid.layout(); this.near(); }
+  reload() { this.load(); }
+  destroy() { this.dead = true; this.list.destroy(); }
+}
+
 // ------------------------------------------------------------------ search, my list, history
 export class SearchPage {
   constructor(q) {
@@ -173,8 +258,18 @@ export class SearchPage {
   }
   set(q) {
     this.q = q; this.h1.textContent = q ? 'Results for “' + q + '”' : 'Search';
-    this.hits = search(q, 400).map((r) => Object.assign(r, { y: +(year(r.title) || 0), q: [quality(decode(r.title))].filter(Boolean), servers: r.both ? ['DHAKA-FLIX', 'CircleFTP'] : [serverName(r.url)] }));
+    this.local = search(q, 400).map((r) => Object.assign(r, { y: +(year(r.title) || 0), q: [quality(decode(r.title))].filter(Boolean), servers: r.both ? ['DHAKA-FLIX', 'CircleFTP'] : [serverName(r.url)] }));
+    if (this.askedFor !== q) { this.askedFor = q; this.far = []; clearTimeout(this.wait); if (q.length > 1) this.wait = setTimeout(() => natural.search(q).then((l) => { if (this.q === q) { this.far = l; this.join(); this.paint(); } }, () => {}), 300); }
+    this.join();
     this.paint();
+  }
+  /** Natural BD's matches between the others: a title that is on both is shown once. */
+  join() {
+    const q = normalize(this.q), by = new Map(), key = (r) => (r.isSeries ? 's|' : 'm|') + titleKey(r.title);
+    this.local.forEach((r) => { r.servers = r.servers.filter((s) => s !== 'Natural BD'); if (!r.isVideo && !by.has(key(r))) by.set(key(r), r); });
+    const rest = this.far.filter((r) => { const same = titleKey(r.title) && by.get(key(r)); if (same) same.servers.push('Natural BD'); return !same; });
+    const rank = (r) => { const t = normalize(displayTitle(r.title)).replace(/ (19|20)\d\d$/, ''); return t === q ? 0 : t.startsWith(q + ' ') ? 1 : (' ' + t + ' ').includes(' ' + q + ' ') ? 2 : 3; };
+    this.hits = rest.length ? this.local.concat(rest).map((r, i) => [rank(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]) : this.local;
   }
   paint() {
     const k = { all: this.hits, movies: this.hits.filter((r) => !r.isSeries), series: this.hits.filter((r) => r.isSeries) };
@@ -242,6 +337,7 @@ export class FolderPage {
       if (alive() && JSON.stringify(fresh) !== JSON.stringify(saved)) this.apply(fresh);
     } catch (e) {
       if (saved || !alive()) return;
+      if (e.plain) { this.el.replaceChildren(problem("Couldn't open " + displayTitle(it.title), e.message, [button('Try again', 'refresh', () => this.load(), 'primary'), button('Go back', null, () => app.back())])); return; }
       for (const v of catalog.versionsOf(this.url, it.title).filter((x) => x.url !== this.url)) {
         const c = await catalog.loadFolder(v.url, v.title, it.poster).catch(() => null);
         if (!alive()) return;
@@ -272,14 +368,11 @@ export class FolderPage {
     this.urls = versions.map((v) => v.url);
     this.actions = h('div.actions'); this.facts = h('p.facts'); this.state = h('div.state'); this.files = h('section.files');
     const kids = [h('div.title', [poster(t, 'large'), h('div.about', [h('h1', displayTitle(t.title)), this.facts, this.state, this.actions])])];
-    if (versions.length > 1) {
-      kids.push(h('section', [h('h2', 'Versions'), h('div.table', versions.map((v) => {
-        const p = v.label.split(' · ');
-        return h('button.tr' + (v.url === this.url ? '.on' : ''), { style: 'grid-template-columns:24px 130px 200px minmax(0,1fr)', title: decode(v.title), onclick: () => this.pick(v) }, [h('span.radio'), h('span', p[0]), h('span', p[1] || ''), h('span.dim', p.slice(2).join(', ') || decode(v.title))]);
-      }))]));
-    }
-    kids.push(this.files, this.more = h('section.shelf', { hidden: true }));
+    kids.push(this.copies = h('section'), this.files, this.more = h('section.shelf', { hidden: true }));
     this.el.replaceChildren(...kids);
+    this.paintVersions();
+    const src = sourceFor(this.url), here = this.url;
+    natural.find(this.item.title, !!(src && src.isSeries)).then((there) => { if (there && !this.dead && this.url === here) { this.versions = catalog.versionsOf(here, this.item.title); this.urls = this.versions.map((v) => v.url); this.paintVersions(); } });
     if (c.seasons.length) {
       const last = store.lastWatchedUnder(this.urls), want = (n) => c.seasons.findIndex((s) => { const m = /(\d{1,2})/.exec(displayTitle(s.name)); return m && +m[1] === n; });
       let i = this.season != null ? want(this.season) : last ? c.seasons.findIndex((s) => last.url.startsWith(folderUrl(s.url))) : 0;
@@ -289,6 +382,13 @@ export class FolderPage {
     this.paintTop();
     if (this.related) HomePage.prototype.shelf(this.more, 'In the same folder', this.related.map((i) => card(i, { sub: String(year(i.title) || '') })));
     else catalog.related(this.url).then((l) => { this.related = l; if (!this.dead && this.more) HomePage.prototype.shelf(this.more, 'In the same folder', l.map((i) => card(i, { sub: String(year(i.title) || '') }))); });
+  }
+  paintVersions() {
+    this.copies.hidden = this.versions.length < 2;
+    if (this.versions.length > 1) this.copies.replaceChildren(h('h2', 'Versions'), h('div.table', this.versions.map((v) => {
+      const p = v.label.split(' · ');
+      return h('button.tr' + (v.url === this.url ? '.on' : ''), { style: 'grid-template-columns:24px 130px 200px minmax(0,1fr)', title: decode(v.title), onclick: () => this.pick(v) }, [h('span.radio'), h('span', p[0]), h('span', p[1] || ''), h('span.dim', p.slice(2).join(', ') || decode(v.title))]);
+    })));
   }
   async pickSeason(i) {
     const s = this.c.seasons[i], m = /(\d{1,2})/.exec(displayTitle(s.name));
@@ -335,7 +435,16 @@ export class FolderPage {
 // ------------------------------------------------------------------ settings
 export class SettingsPage {
   constructor() { this.name = 'settings'; this.title = 'Settings'; this.el = h('div.page.settings'); }
-  shown() { this.paint(); }
+  shown() { this.paint(); this.natural(); }
+  async natural() {
+    const line = (text, control) => this.site.replaceChildren(h('h2', 'Natural BD'), h('div.line', [h('div', [h('b', 'Account'), h('p', text)]), h('div.ctl', control || [])]));
+    line('Asking the site');
+    try {
+      const a = await natural.account();
+      if (a) line('Signed in as ' + a.name + '.', [button('Sign out', null, async () => { try { await natural.signOut(); } catch (e) { notice(reason(e), 5000); } this.natural(); })]);
+      else line('Its videos need an account of the site. You sign in there with a code, not here.', [button('Sign in', null, () => signIn(() => this.natural()))]);
+    } catch (e) { line(reason(e), [button('Try again', null, () => this.natural())]); }
+  }
   paint() {
     const s = store.settings, u = app.update, opt = (key, list, after) => picker('', list, s[key], (v) => { store.setSetting(key, v); if (after) after(v); });
     const line = (title, text, control) => h('div.line', [h('div', [h('b', title), text && h('p', text)]), h('div.ctl', control)]);
@@ -352,6 +461,7 @@ export class SettingsPage {
       h('section', [h('h2', 'Appearance'), line('Theme', null, picker('', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as Windows']], app.info.theme, (v) => { app.info.theme = v; sam.window('theme', v); })), line('Text and picture size', 'Ctrl and + or − changes it, Ctrl+0 resets it.', null)]),
       online.isConfigured() && h('section', [h('h2', 'Online subtitles'), line('OpenSubtitles account', s.osUser ? 'Signed in as ' + s.osUser + '. 20 downloads a day.' : 'Works without an account for 5 downloads a day, or 20 with a free one.', s.osUser ? button('Sign out', null, () => { store.setSetting('osUser', ''); store.setSetting('osPass', ''); online.logout(); this.paint(); }) : button('Sign in', null, () => this.signIn()))]),
       h('section', [h('h2', 'Subtitle explanation'), line('Gemini API key', s.geminiKey ? 'Saved. While a video plays, open Subtitles and choose Bangla or English under Explain with Gemini.' : 'Shows what difficult English lines mean as a second subtitle. Needs your own key from Google.', s.geminiKey ? button('Remove', null, () => { store.setSetting('geminiKey', ''); this.paint(); }) : button('Add key', null, () => keyDialog(() => this.paint())))]),
+      this.site = this.site || h('section'),
       h('section', [h('h2', 'Library'), line('Title list', index.building ? 'Reading the servers, ' + number(index.count) + ' titles so far.' : number(index.count) + ' titles' + (index.builtAt ? ', updated ' + new Date(index.builtAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '') + '. It refreshes once a day.', button('Update now', 'refresh', () => { rebuild(); this.paint(); })), line('Saved folders and pictures', 'Clear these if a folder or poster looks out of date.', button('Clear', null, () => { clearListings(); store.clearPosters(); notice('Cleared'); }))]),
       h('section', [h('h2', 'About'), line('SAM Online TV ' + __VERSION__, words, [u.state === 'found' ? button('Install', 'download', () => app.install(), 'primary') : button('Check for updates', 'refresh', () => app.checkUpdate(true)), (u.state === 'failed' || app.info.portable) && button('Open download page', 'external', () => sam.update('page'))].filter(Boolean)),
         line('System', join([app.info.os, 'mpv 0.42', app.pot.path && 'PotPlayer found', app.info.portable && 'portable copy', app.lastError && 'last playback error: ' + app.lastError]), button('Copy details', null, () => app.copy('SAM Online TV ' + __VERSION__ + '\n' + app.info.os + '\nPotPlayer: ' + (app.pot.path || 'not found') + '\nLast error: ' + (app.lastError || 'none') + '\nUpdate: ' + (u.error || u.state || '-')))), line('Keyboard shortcuts', null, button('Show', null, () => app.shortcuts()))])].filter(Boolean));

@@ -1,5 +1,5 @@
 /** Rows, folder classification (grid / movie / series), posters and play queues (port of CatalogRepository.kt). */
-import { categories, mergedAt, shownName, sourceFor } from './servers.js';
+import { categories, isNatural, mergedAt, shownName, sourceFor, titleFolder } from './servers.js';
 import { listMerged, mergeTitles, versionsOf } from './versions.js';
 import { decode, displayTitle, episodeLabel, folderUrl, lastSegment, naturalCompare, parentUrl, sortBy, sortNatural, year } from './names.js';
 import { classify, findPoster, isFolder, isVideo, list, listOrEmpty, pickPoster } from './scraper.js';
@@ -144,7 +144,7 @@ export async function loadFolder(url, title, posterHint, cacheOnly) {
   const entries = merged ? await listMerged(merged.cat, merged.group, opt) : await list(folder, opt);
   const videos = videosOf(entries), folders = entries.filter(isFolder);
   const name = decode(title || lastSegment(folder));
-  const group = merged ? true : cat && cat.circle ? isCircleGroup(cat, folder) : GROUP.test(name) || !!(cat && folder === cat.url);
+  const group = merged ? true : cat && cat.natural ? false : cat && cat.circle ? isCircleGroup(cat, folder) : GROUP.test(name) || !!(cat && folder === cat.url);
   let seasons = !group && hasSeasons(entries) ? folders.filter((e) => isSeasonName(e.name)) : [];
   // Season folders with unusual names: peek inside the first one.
   if (!videos.length && !seasons.length && cat && cat.isSeries && folders.length && folders.length <= 40 && !group) {
@@ -173,7 +173,7 @@ export async function episodes(season, cacheOnly) {
 
 export async function related(url) {
   const folder = folderUrl(url), cat = sourceFor(folder);
-  if (!cat || folder === cat.url) return [];
+  if (!cat || cat.natural || folder === cat.url) return [];
   const all = (await listOrEmpty(parentUrl(folder))).filter((e) => isFolder(e) && folderUrl(e.url) !== folder);
   let seed = 7;
   for (let i = 0; i < folder.length; i++) seed = (seed * 31 + folder.charCodeAt(i)) >>> 0;
@@ -195,7 +195,7 @@ export const planFor = (queue, index) => ({ queue, index, start: resumeAt(queue[
 /** Every video in the file's folder, starting at that file and its saved position. */
 export async function siblingsPlan(videoUrl, seriesTitle, poster) {
   const folder = parentUrl(videoUrl), videos = videosOf(await listOrEmpty(folder)), many = videos.length > 2;
-  const parent = isSeasonName(lastSegment(folder)) ? parentUrl(folder) : folder;
+  const parent = isNatural(videoUrl) ? titleFolder(videoUrl) : isSeasonName(lastSegment(folder)) ? parentUrl(folder) : folder;
   poster = poster || store.getPoster(parent) || store.getPoster(folder);
   let queue = videos.map((v, i) => ({ url: v.url, title: many ? episodeLabel(v.name, i + 1) : displayTitle(v.name), seriesTitle, parentUrl: parent, poster }));
   let index = queue.map((q) => q.url).indexOf(videoUrl);

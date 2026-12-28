@@ -137,6 +137,8 @@ export class VGrid {
     this.el.addEventListener('keydown', (e) => this.key(e));
   }
   set(items) { this.items = items; this.clear(); this.layout(); }
+  /** More items at the end; what is already shown stays. */
+  more(items) { this.items = items; this.layout(); }
   clear() { this.live.forEach((e) => e.remove()); this.live.clear(); }
   layout() {
     const w = this.el.clientWidth;

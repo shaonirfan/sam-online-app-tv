@@ -46,8 +46,16 @@ build();
 /** Tests and the browser preview swap in a local fake server. */
 export function setSources(list) { sources.splice.apply(sources, [0, sources.length].concat(list)); build(); }
 
+/** Natural BD's titles: made-up addresses too, see natural.js. Not in [sources]: there are no folders to crawl. */
+export const NATURAL = 'http://natural.sam/';
+export const isNatural = (url) => url.indexOf(NATURAL) === 0;
+/** Its title folder, for any address inside it. */
+export const titleFolder = (url) => url.replace(/^(http:\/\/natural\.sam\/[^/]+\/\d+\/(?:[^/]+\/)?).*$/, '$1');
+const naturalSources = [['movie', 'Movies'], ['series', 'Series']].map(([id, name]) => ({ id: 'n-' + id, name: name + ' · Natural BD', url: NATURAL + id + '/', isSeries: id === 'series', natural: true, shown: { name, members: [] } }));
+
 /** The source a real folder or file belongs to. */
 export function sourceFor(url) {
+  if (isNatural(url)) return naturalSources.filter((s) => url.indexOf(s.url) === 0)[0] || null;
   const u = url.toLowerCase();
   return sources.filter((c) => (c.roots || []).concat(c.url).some((r) => u.indexOf(r.toLowerCase()) === 0))[0] || null;
 }
@@ -58,7 +66,7 @@ export function mergedAt(url) {
 }
 /** Name shown under a title. */
 export function shownName(url) { const m = mergedAt(url), s = m ? null : sourceFor(url); return m ? m.cat.name : s ? s.shown.name : ''; }
-export const serverName = (url) => { const s = sourceFor(url); return s && s.circle ? 'CircleFTP' : 'DHAKA-FLIX'; };
+export const serverName = (url) => { const s = sourceFor(url); return s && s.natural ? 'Natural BD' : s && s.circle ? 'CircleFTP' : 'DHAKA-FLIX'; };
 
 /** The real folders behind a source that is spread over several servers, else null. */
 export function rootsOf(url) {

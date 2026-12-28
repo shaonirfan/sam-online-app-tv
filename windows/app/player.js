@@ -13,15 +13,20 @@ import { disambiguate, language, trackLabel } from '../../tizen/src/tracks.js';
 import { request } from '../../tizen/src/http.js';
 import { Engine, get, quiet, set } from './engine.js';
 import { watched } from './library.js';
+import * as natural from '../../tizen/src/natural.js';
+import { serverName, sourceFor } from '../../tizen/src/servers.js';
+import { allowed } from './natural.js';
 import { button, clock, closeMenu, dialog, h, icon, iconButton, menu, menuOpen, notice, reason } from './ui.js';
 import { app } from './app.js';
 
 const pref = Object.assign({ volume: 100, mute: false, subSize: 44, subPos: 96, level: false, remaining: false }, store.load('player', {}));
 const savePref = () => store.save('player', pref);
+const serverIsSeries = (url) => { const s = sourceFor(url); return !!(s && s.isSeries); };
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], x = (v) => String(+v.toFixed(2)) + '×';
 const sec = (ms) => (ms > 0 ? '+' : ms < 0 ? '−' : '') + (Math.abs(ms) / 1000).toFixed(1) + ' s';
 
 export function explain(code) {
+  if (/^NATURAL /.test(code)) return code.slice(8);
   if (/CONNECTION/.test(code)) return "The server stopped answering or doesn't have this file any more.";
   if (/SLOW/.test(code)) return 'The server took too long to send this video.';
   if (/FORMAT/.test(code)) return 'The file is damaged or not a video.';
@@ -132,13 +137,52 @@ export class Player {
     this.marks.replaceChildren();
     this.paint();
     sam.window('title', it.seriesTitle && normalize(it.seriesTitle) !== normalize(it.title) ? it.seriesTitle + ' ' + it.title : it.title);
-    this.engine.open(it.url, start || 0, { speed: this.engine.p.speed || 1 });
+    this.copies = []; this.copy = 0; this.tried = 0;
+    natural.find(decode(lastSegment(dir)), serverIsSeries(dir)).then((there) => { if (there && gen === this.gen && !this.dead) { this.versions = versionsOf(dir, decode(lastSegment(dir))); this.paint(); } });
     this.say(this.name.textContent + (start > 10000 ? '\nResumed at ' + clock(start) : ''), 3500);
-    const [web, folder, own] = await Promise.all([online.cachedOnline(it.url), findSubtitles(it.url), cachedOwn(it.url)]);
+    if (natural.isNatural(it.url)) {
+      try { this.copies = await natural.streams(it.url); } catch (e) { if (gen === this.gen && !this.dead) this.failed('NATURAL ' + reason(e)); return; }
+      if (gen !== this.gen || this.dead) return;
+      this.copy = Math.max(0, this.copies.findIndex((c) => c.source === this.source));
+      this.openedAt = Date.now();
+      this.paint();
+    }
+    this.engine.open(this.address, start || 0, { speed: this.engine.p.speed || 1 });
+    const [web, folder, own] = await Promise.all([online.cachedOnline(it.url), this.copies.length ? this.siteSubs() : findSubtitles(it.url), cachedOwn(it.url)]);
     if (gen !== this.gen || this.dead) return;
     this.online = web || null; if (!this.own) this.own = own || null; this.folder = folder; this.known = gen;
     this.autoSub();
     this.lines.open(this.item);
+  }
+  /** Where the video really comes from. */
+  get address() { return this.copies && this.copies.length ? this.copies[this.copy].url : this.item.url; }
+  /** The subtitle files Natural BD has for this copy, fetched right away so they can be used like those in a folder. */
+  async siteSubs() {
+    const l = await Promise.all(this.copies[this.copy].subs.slice(0, 8).map(async (s) => {
+      try {
+        const r = s.url.startsWith(natural.site.base) ? await sam.natural({ path: s.url.slice(natural.site.base.length) }) : await request(s.url, { timeout: 12000 });
+        return r.status === 200 && /-->|Dialogue:/.test(r.data) ? { url: URL.createObjectURL(new Blob([r.data])), web: s.url, lang: String(s.lang).slice(0, 2).toLowerCase() || 'und', label: s.label } : null;
+      } catch (e) { return null; }
+    }));
+    return l.filter(Boolean);
+  }
+  /** Another of Natural BD's servers, at the same place in the video. */
+  openCopy(i, why) {
+    const at = this.readyGen === this.gen ? this.engine.time : this.start, c = this.copies[i];
+    this.save();
+    if (!why) { this.source = c.source; this.tried = 0; }
+    Object.assign(this, { copy: i, start: at, picked: false, added: {}, readyGen: 0, over: false, error: null, openedAt: Date.now() });
+    const gen = this.gen = this.gen + 1;
+    this.known = 0; this.err.hidden = true; this.wait(true); this.paint();
+    this.say((why || 'Opening') + ' ' + c.label, 3500);
+    this.engine.open(c.url, at, { speed: this.engine.p.speed || 1 });
+    const url = this.item.url;
+    Promise.all([this.siteSubs(), online.cachedOnline(url), cachedOwn(url)]).then(([l, web, own]) => {
+      if (gen !== this.gen || this.dead) return;
+      Object.assign(this, { folder: l, online: web || null, own: this.own || own || null, known: gen });
+      this.autoSub();
+      this.lines.open(this.item);
+    });
   }
   ready() {
     this.openedAt = 0; this.readyGen = this.gen;
@@ -165,10 +209,12 @@ export class Player {
   }
   failed(code) {
     const at = this.readyGen === this.gen ? this.engine.time : this.start;
+    // One of Natural BD's servers is down: the next one may have it.
+    if (!/^(ENGINE|NATURAL)/.test(code) && this.copies.length > 1 && ++this.tried < this.copies.length) { this.openCopy((this.copy + 1) % this.copies.length, 'That server failed. Trying'); return; }
     app.lastError = code + ', ' + decode(lastSegment(this.item.url));
     this.save();
     this.error = code; this.openedAt = 0; this.wait(false); this.panel(null); this.wake();
-    const others = this.versions.filter((v) => !this.item.url.startsWith(v.url));
+    const others = this.versions.filter((v) => !this.item.url.startsWith(v.url)).concat(this.copies.slice(1));
     this.err.replaceChildren(h('h2', "This video didn't play"), h('p', explain(code)), h('div.dbtns', [button('Back', null, () => this.exit()), app.pot.path && button('Open in PotPlayer', 'external', () => this.hand()), others.length && button('Other version', 'server', (e) => this.versionMenu(e.currentTarget)), button('Try again', 'refresh', () => this.load(this.index, at), 'primary')].filter(Boolean)));
     this.err.hidden = false;
     this.paint();
@@ -213,7 +259,7 @@ export class Player {
   async loop() { await quiet(sam.mpv('ab-loop')); const [a, b] = [await get('ab-loop-a'), await get('ab-loop-b')]; this.say(a === 'no' || a == null ? 'Loop off' : b === 'no' || b == null ? 'Loop starts at ' + clock(a * 1000) + '. Press R at the end' : 'Looping ' + clock(a * 1000) + ' to ' + clock(b * 1000)); }
   async shot() { try { const f = await sam.screenshot((this.item.seriesTitle || '') + ' ' + this.item.title + ' ' + clock(this.engine.time).replace(/:/g, '.')); notice('Picture saved in Pictures', 5000, { label: 'Show', go: () => sam.window('showfile', f) }); } catch (e) { notice("Couldn't save the picture: " + reason(e), 5000); } }
   hand() {
-    const f = this.folder.find((s) => s === this.sub) || this.folder[0], plan = { queue: this.queue, index: this.index, start: this.readyGen === this.gen && !this.over ? this.engine.time : this.start, sub: f && f.url };
+    const f = this.folder.find((s) => s === this.sub) || this.folder[0], plan = { queue: this.queue, index: this.index, start: this.readyGen === this.gen && !this.over ? this.engine.time : this.start, sub: f && (f.web || f.url) };
     this.save();
     app.potPlay(plan).then((ok) => { if (ok && !this.dead) this.exit(); });
   }
@@ -223,8 +269,7 @@ export class Player {
     try {
       const r = await sameOn(v, this.item, this.index);
       if (gen !== this.gen || this.dead) return;
-      this.save(); this.queue = r.queue; this.readyGen = 0;
-      this.load(r.index, pos);
+      await allowed(r.queue[r.index].url, () => { if (gen !== this.gen || this.dead) return; this.save(); this.queue = r.queue; this.readyGen = 0; this.load(r.index, pos); });
     } catch (e) { if (!this.dead) notice(e.message || "Couldn't open that copy", 5000); }
   }
 
@@ -242,7 +287,7 @@ export class Player {
     this.vol.value = pref.mute ? 0 : pref.volume; this.vol.style.setProperty('--f', (pref.mute ? 0 : pref.volume) / 1.3 + '%'); this.vol.title = pref.volume + '%';
     const sp = (e && e.p.speed) || 1;
     this.speedB.textContent = x(sp); this.speedB.classList.toggle('on', sp !== 1);
-    this.serverB.hidden = !this.versions || this.versions.length < 2;
+    this.serverB.hidden = !this.versions || (this.versions.length < 2 && (this.copies || []).length < 2);
     this.potB.hidden = !app.pot.path;
     this.pinB.classList.toggle('on', !!this.pinned);
     this.ccB.classList.toggle('on', !!e && e.tracks('sub').some((t) => t.selected));
@@ -262,16 +307,19 @@ export class Player {
   async paintStats() {
     const [v, w, hh, fps, hw, vb, ac, ab, ch, drop, cache, speed, size] = await Promise.all(['video-codec', 'width', 'height', 'container-fps', 'hwdec-current', 'video-bitrate', 'audio-codec-name', 'audio-bitrate', 'audio-params/channel-count', 'frame-drop-count', 'demuxer-cache-duration', 'cache-speed', 'file-size'].map(get));
     const mb = (b) => (b / 1e6).toFixed(1) + ' Mbit/s';
-    this.stat.textContent = [['File', decode(lastSegment(this.item.url))], ['Server', new URL(this.item.url).host], ['Size', size && (size / 1073741824).toFixed(2) + ' GB'], ['Video', v && v + ', ' + w + '×' + hh + (fps ? ', ' + fps.toFixed(3) + ' fps' : '')], ['Decoding', hw && hw !== 'no' ? 'graphics card (' + hw + ')' : 'processor'], ['Video rate', vb && mb(vb)], ['Audio', ac && ac + (ch ? ', ' + ch + ' channels' : '') + (ab ? ', ' + Math.round(ab / 1000) + ' kbit/s' : '')], ['Loaded ahead', cache != null && cache.toFixed(0) + ' s'], ['Download', speed != null && (speed / 1048576).toFixed(1) + ' MB/s'], ['Dropped frames', drop != null && String(drop)]].filter((r) => r[1]).map((r) => r[0].padEnd(16) + r[1]).join('\n');
+    this.stat.textContent = [['File', decode(lastSegment(this.item.url))], ['Server', serverName(this.item.url) + ', ' + new URL(this.address).host], ['Size', size && (size / 1073741824).toFixed(2) + ' GB'], ['Video', v && v + ', ' + w + '×' + hh + (fps ? ', ' + fps.toFixed(3) + ' fps' : '')], ['Decoding', hw && hw !== 'no' ? 'graphics card (' + hw + ')' : 'processor'], ['Video rate', vb && mb(vb)], ['Audio', ac && ac + (ch ? ', ' + ch + ' channels' : '') + (ab ? ', ' + Math.round(ab / 1000) + ' kbit/s' : '')], ['Loaded ahead', cache != null && cache.toFixed(0) + ' s'], ['Download', speed != null && (speed / 1048576).toFixed(1) + ' MB/s'], ['Dropped frames', drop != null && String(drop)]].filter((r) => r[1]).map((r) => r[0].padEnd(16) + r[1]).join('\n');
   }
   stats() { this.stat.hidden = !this.stat.hidden; if (!this.stat.hidden) this.paintStats(); }
 
   // ---------------------------------------------------------------- menus and panels
   speedMenu(at) { menu(at, SPEEDS.map((v) => ({ label: v === 1 ? 'Normal' : x(v), checked: (this.engine.p.speed || 1) === v, go: () => this.speed(v) }))); }
-  versionMenu(at) { menu(at, this.versions.map((v) => ({ label: v.label.replace(/ · /g, ', '), checked: this.item.url.startsWith(v.url), go: () => { if (!this.item.url.startsWith(v.url)) this.switchTo(v); } }))); }
+  versionMenu(at) {
+    const own = this.copies.map((c, i) => ({ label: ['Natural BD', c.label, c.quality].filter(Boolean).join(', '), checked: i === this.copy, go: () => { if (i !== this.copy || this.error) this.openCopy(i); } }));
+    menu(at, this.versions.filter((v) => !own.length || !this.item.url.startsWith(v.url)).map((v) => ({ label: v.label.replace(/ · /g, ', '), checked: this.item.url.startsWith(v.url), go: () => { if (!this.item.url.startsWith(v.url)) this.switchTo(v); } })).concat(own));
+  }
   menu(at) {
     menu(at, [{ label: this.engine.playing ? 'Pause' : 'Play', note: 'Space', go: () => this.toggle() }, this.queue.length > 1 && { label: 'Next episode', note: 'N', disabled: this.index >= this.queue.length - 1, go: () => this.go(1) }, '-', { label: 'Subtitles', note: 'C', go: () => this.panel('subs') }, { label: 'Audio', note: 'A', go: () => this.panel('audio') }, { label: 'Picture', go: () => this.panel('picture') }, this.queue.length > 1 && { label: 'Playlist', note: 'L', go: () => this.panel('list') }, '-',
-      { label: 'Save a picture of this frame', note: 'S', go: () => this.shot() }, { label: 'Repeat a section', note: 'R', go: () => this.loop() }, { label: 'Playback information', note: 'I', go: () => this.stats() }, { label: this.pinned ? 'Stop keeping on top' : 'Keep on top', note: 'T', go: () => this.pin() }, '-', app.pot.path && { label: 'Continue in PotPlayer', go: () => this.hand() }, { label: 'Copy link', go: () => app.copy(this.item.url) }, { label: 'Keyboard shortcuts', note: 'F1', go: () => app.shortcuts() }, { label: 'Full screen', note: 'Enter', go: () => sam.window('fullscreen') }]);
+      { label: 'Save a picture of this frame', note: 'S', go: () => this.shot() }, { label: 'Repeat a section', note: 'R', go: () => this.loop() }, { label: 'Playback information', note: 'I', go: () => this.stats() }, { label: this.pinned ? 'Stop keeping on top' : 'Keep on top', note: 'T', go: () => this.pin() }, '-', app.pot.path && { label: 'Continue in PotPlayer', go: () => this.hand() }, { label: 'Copy link', go: () => app.copy(this.address) }, { label: 'Keyboard shortcuts', note: 'F1', go: () => app.shortcuts() }, { label: 'Full screen', note: 'Enter', go: () => sam.window('fullscreen') }]);
   }
   panel(name) { this.open = name && this.open !== name ? name : null; this.side.hidden = !this.open; if (this.open) { this.paintPanel(); this.wake(); } this.paint(); }
   paintPanel() {
@@ -339,7 +387,7 @@ export class Player {
         if (this.added[key] == null) {
           let text, ext = 'srt';
           if (kept) { text = kept.text; if (src === 'own') ext = /^\s*Dialogue:/m.test(text) ? 'ass' : /^\uFEFF?\s*WEBVTT/.test(text) ? 'vtt' : 'srt'; }
-          else { const r = await request(src.url, { binary: true, timeout: 15000 }); if (r.status !== 200) throw new Error('HTTP ' + r.status); text = decodeText(r.data); ext = src.url.replace(/^.*\./, '').toLowerCase(); }
+          else { const r = await request(src.url, { binary: true, timeout: 15000 }); if (r.status !== 200) throw new Error('HTTP ' + r.status); text = decodeText(r.data); ext = src.web ? (/^\uFEFF?\s*WEBVTT/.test(text) ? 'vtt' : /^\s*Dialogue:/m.test(text) ? 'ass' : 'srt') : src.url.replace(/^.*\./, '').toLowerCase(); }
           if (gen !== this.gen || this.dead) return;
           this.added[key] = await sam.subtitle(text, src === 'online' ? 'OpenSubtitles' : kept ? kept.name : src.label, src === 'online' ? 'en' : kept ? '' : src.lang, ext);
         }
@@ -416,7 +464,7 @@ export class Player {
     const it = this.item, on = this.online, cur = this.sub, files = [...this.folder.filter((f) => f.lang === 'en'), ...this.folder.filter((f) => f.lang === 'und')], moved = (same) => () => (same(this.sub) ? this.offset : 0);
     const file = (f) => sourceFile(f.url, moved((s) => s === f)), web = on && sourceText(on.text, () => on.offset || 0), own = this.own, mine = own && sourceText(own.text, () => own.offset || 0);
     // What is on screen comes first.
-    return [cur === 'online' && web, cur && cur.url && files.includes(cur) && file(cur), mine, web, ...files.map(file), !/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(it.url) && sourceMkv(() => openMkv(it.url), moved((s) => !!s && typeof s !== 'string' && !s.url), busy)].filter(Boolean);
+    return [cur === 'online' && web, cur && cur.url && files.includes(cur) && file(cur), mine, web, ...files.map(file), (this.copies.length ? this.copies[this.copy].mkv : !/\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(it.url)) && sourceMkv(() => openMkv(this.address), moved((s) => !!s && typeof s !== 'string' && !s.url), busy)].filter(Boolean);
   }
   explainIn(language) {
     const gen = this.gen, go = () => { if (gen === this.gen && !this.dead) this.lines.choose(this.item, language); };

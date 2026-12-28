@@ -71,10 +71,13 @@ class U(http.server.SimpleHTTPRequestHandler):  # stands in for GitHub
 hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), U); threading.Thread(target=hub.serve_forever, daemon=True).start()
 HUB = f"http://127.0.0.1:{hub.server_port}"
 
-import socket; ports = [socket.socket() for _ in range(2)]; [x.bind(("127.0.0.1", 0)) for x in ports]; GEM, OSP = [x.getsockname()[1] for x in ports]; [x.close() for x in ports]
+import socket; ports = [socket.socket() for _ in range(3)]; [x.bind(("127.0.0.1", 0)) for x in ports]; GEM, OSP, NAT = [x.getsockname()[1] for x in ports]; [x.close() for x in ports]
 osub = subprocess.Popen([sys.executable, str(ROOT.parent / "tools/mock_opensubtitles.py"), str(OSP)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(osub.kill)
 gem = subprocess.Popen([sys.executable, str(ROOT.parent / "tools/mock_gemini.py"), str(GEM), str(TMP)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(gem.kill)
-env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats, "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OSP}/api/v1"}, "gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}}), SAM_DATA=str(TMP / "data"), SAM_UPDATE_API=HUB + "/releases")
+nat = subprocess.Popen([sys.executable, str(ROOT.parent / "tools/mock_natural.py"), str(NAT), str(clip)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(nat.kill)
+NB = f"http://127.0.0.1:{NAT}"
+import urllib.request; natural = lambda p, post=False: json.load(urllib.request.urlopen(urllib.request.Request(NB + p, data=b"" if post else None)))
+env = dict(os.environ, SAM_PREVIEW=json.dumps({"categories": cats, "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OSP}/api/v1"}, "gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}, "natural": {"base": NB, "pass": NB + "/pass"}}), SAM_DATA=str(TMP / "data"), SAM_UPDATE_API=HUB + "/releases")
 if not WIN or os.environ.get("CI"): env["SAM_MPV_ARGS"] = "--ao=null" + ("" if WIN else " --vo=x11")
 if not WIN:  # a window manager and see-through windows for the virtual screen
     for c in (["openbox"], ["picom", "--backend", "xrender"]):
@@ -113,7 +116,7 @@ try:
         try: wait("document.querySelectorAll('.home .card').length>8")
         except Exception: grab("00-stuck"); print(text("body")[:600], errors); raise
         nap(1500); grab("01-home")
-        check("servers shown as answering", page.evaluate("document.querySelectorAll('.dot.ok').length") == 1, text(".servers"))
+        check("servers shown as answering", page.evaluate("document.querySelectorAll('.dot.ok').length") == 2, text(".servers"))
         x = loc(".strip .card", 2).bounding_box(); page.mouse.move(x["x"] + 40, x["y"] + 60); nap(200); grab("02-hover")
         click('.shelf .ib[title="More"]'); nap(700); check("arrow moves the row", page.evaluate("[...document.querySelectorAll('.strip')].some(s=>s.scrollLeft>50)"))
         wait("/titles$/.test(document.querySelector('.status').innerText.split('\\n').join(' ').trim())||/43 titles/.test(document.querySelector('.status').innerText)", 60000)
@@ -192,6 +195,23 @@ try:
             find("some show"); click(".card"); wait("document.querySelectorAll('.file').length===3"); nap(300); loc(".file", 0).click(button="right"); nap(200); click('.mi:has-text("Open in PotPlayer")'); nap(20000)
             grab("26-potplayer-series"); p = [x for x in positions() if "E02" in x[0] or "E03" in x[0]]; check("episodes follow each other in PotPlayer", any("E02" in x[0] and x[1] >= 5000 for x in p), positions())
             subprocess.run(["taskkill", "/IM", "PotPlayerMini64.exe", "/F"], capture_output=True); nap(1500)
+        # Natural BD: a catalogue behind a pass and a sign-in
+        nav("Home"); nap(600); check("Natural BD's newest on the first page", "New movies on Natural BD" in text(".shelf h2") and "New series on Natural BD" in text(".shelf h2"), text(".shelf h2"))
+        page.locator(".nav[data-id='natural:movie']").click(); wait("/152 titles/.test(document.querySelector('.count').innerText)"); nap(400); grab("30-natural"); check("filters of the site", len(page.locator(".sticky .pick >> visible=true").all()) == 4)
+        for _ in range(8): page.evaluate("(()=>{const e=[...document.querySelectorAll('.page')].pop();e.scrollTop=e.scrollHeight})()"); nap(400)
+        check("the list goes on while scrolling", "Natural Title 149" in text(".card .name"), text(".card .name")[-90:])
+        click(".filter"); page.keyboard.type("part 2"); nap(900); check("searching in the list", text(".count") == "1 title" and "Part 2" in text(".card .name"), text(".count") + text(".card .name"))
+        click(".card"); wait("document.querySelector('.actions .primary')"); nap(500); grab("31-natural-title"); check("a film of Natural BD", "Natural BD" in text(".facts") and "Part 2: The Test/Return (2025).mp4" in text(".file"), text(".facts") + text(".file"))
+        click(".actions .primary"); wait("/482913/.test(document.querySelector('dialog').innerText)"); grab("32-code"); check("asks to sign in with a code", "Your password never comes into this app" in text("dialog") and "/link" in text("dialog"), text("dialog"))
+        natural("/approve", True); wait("document.documentElement.classList.contains('playing')", 15000); wait("document.querySelector('.ptime b').innerText!=='0:00'", 20000); page.mouse.move(400, 300); page.mouse.move(420, 320); nap(300); c = colour(); grab("33-natural-player")
+        check("plays after signing in, and goes on when the first server fails", c[1] > 90 and c[0] < 60 and "ebox-m2" in (prop("path") or ""), (c, prop("path")))
+        check("its subtitle is on", "kicked the bucket" in (prop("sub-text") or "") or "close call" in (prop("sub-text") or ""), prop("sub-text"))
+        key("Space"); page.mouse.move(430, 330); nap(200); page.evaluate("document.querySelector('.ib[title=\"Other versions of this video\"]').click()"); nap(300); grab("34-servers"); check("its servers can be chosen", "Server 1, 1080p" in text(".mi") and "Server 3, 720p" in text(".mi"), text(".mi")); click('.mi:has-text("Server 3")'); nap(2000)
+        check("another server, same place", "ICCFTP-m2" in (prop("path") or "") and (prop("time-pos") or 0) > .5, (prop("path"), prop("time-pos"))); key("Escape"); nap(400)
+        check("https videos can be opened", "https" in json.dumps(prop("protocol-list")), "")
+        find("hevc film"); nap(900); check("a title on both is shown once", len(text(".card .name").split("|")) == 1, text(".card .name")); click(".card"); nap(1500); grab("35-versions"); check("Natural BD among the versions", "Natural BD" in text(".page .table"), text(".page"))
+        find("natural show"); nap(900); click(".card"); wait("document.querySelectorAll('.file').length===3"); check("episodes", "S01 · E03" in text(".file") or "E03" in text(".file"), text(".file")); click(".file", 1); wait("document.documentElement.classList.contains('playing')"); nap(2500); check("an episode plays, from the server chosen before", "s3-1-2" in (prop("path") or ""), prop("path")); key("Escape"); nap(400)
+        nav("Settings"); nap(700); page.evaluate("document.querySelector('.page:last-child').scrollTop=500"); grab("36-natural-settings"); check("the account in Settings", "Signed in as Test Person" in text(".line p"), text(".line p")[:300]); click('.btn:has-text("Sign out")'); nap(900); check("signed out", "need an account" in text(".line p"), text(".line p")[:300])
         # the light theme
         nav("Settings"); page.evaluate("sam.window('theme','light')"); nap(700); nav("English Movies"); nap(700); grab("27-light"); page.evaluate("sam.window('theme','dark')"); nap(300)
         page.keyboard.press("F1"); nap(300); grab("28-shortcuts"); check("shortcut list", "Playback information" in text("dialog"), text("dialog")[:80]); key("Escape")

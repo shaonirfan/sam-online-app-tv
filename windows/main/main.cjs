@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Mpv, findMpv } = require('./mpv.cjs');
 const { raise } = require('./stack.cjs');
+const natural = require('./natural.cjs');
 const pot = require('./potplayer.cjs');
 const update = require('./update.cjs');
 
@@ -132,7 +133,9 @@ ipcMain.handle('window', (_, what, on) => {
   }
   return null;
 });
-ipcMain.handle('info', () => ({ version: app.getVersion(), os: 'Windows ' + process.getSystemVersion(), portable: !!process.env.PORTABLE_EXECUTABLE_DIR, theme: state.theme || 'dark', dark: nativeTheme.shouldUseDarkColors, accent: accent() }));
+ipcMain.handle('info', () => ({ natural: natural.BASE, version: app.getVersion(), os: 'Windows ' + process.getSystemVersion(), portable: !!process.env.PORTABLE_EXECUTABLE_DIR, theme: state.theme || 'dark', dark: nativeTheme.shouldUseDarkColors, accent: accent() }));
+
+ipcMain.handle('natural', (_, o) => natural.request(o));
 
 let potBusy = false;
 ipcMain.handle('pot', async (_, what, o) => {
