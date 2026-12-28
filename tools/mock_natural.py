@@ -3,7 +3,7 @@
 Everything under /api needs the pass; links only come to someone signed in. POST /approve plays the person entering the code."""
 import http.server, json, re, sys, time, urllib.parse
 PORT, VIDEO = int(sys.argv[1]), open(sys.argv[2], "rb").read()
-S = {"approved": False, "passes": 0, "lock": False, "log": []}
+S = {"web": False, "approved": False, "passes": 0, "lock": False, "log": []}
 def item(i, kind, title, year, **k): return dict({"id": i, "media_type": kind, "tmdb_id": 9000 + i, "title": title, "original_title": title, "year": year, "poster_url": "", "genres": ["Drama"], "languages": ["English"], "updated_at": "2026-12-28T09:00:00+06:00"}, **k)
 MOVIES = [item(1, "movie", "Hevc Film", 2024), item(2, "movie", "Part 2: The Test/Return", 2025)] + [item(100 + n, "movie", f"Natural Title {n}", 2000 + n % 25) for n in range(150)]
 SERIES = [item(3, "series", "Natural Show", 2021), item(4, "series", "Some Show", 2020)]
@@ -53,7 +53,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/streams/episode" and set(j) == {"title", "year", "catalog_item_id", "refresh", "season", "episode"}: return self.out(200, {"streams": links("s%d-%d-%d" % (j["catalog_item_id"], j["season"], j["episode"]), signed=signed)})
         if p == "/api/v1/auth/me": return self.out(200, {"user": {"display_name": "Test Person"}}) if signed else self.out(401, {"error": "unauthorized"})
         if p == "/api/v1/auth/logout": S["approved"] = False; return self.out(200, {"ok": True}, Set_Cookie="session=; Path=/; Max-Age=0")
-        if p == "/api/v1/auth/device/start": return self.out(200, {"code": "482913", "poll_id": "poll", "expires_in": 600, "interval": 3, "link_path": "/link"})
-        if p == "/api/v1/auth/device/poll": return self.out(200, {"status": "ok"}, Set_Cookie="session=good; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax") if S["approved"] else self.out(202, {"status": "waiting"})
+        if p == "/api/v1/auth/device/start": S["web"] = j.get("web") is True; return self.out(200, {"code": "482913", "poll_id": "poll", "expires_in": 600, "interval": 3, "link_path": "/link"})
+        if p == "/api/v1/auth/device/poll": return (self.out(200, {"status": "ok"}, Set_Cookie="session=good; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax") if S["web"] else self.out(200, {"token": "for-apps"})) if S["approved"] else self.out(202, {"status": "waiting"})
         self.out(400, {"error": "invalid JSON request"})
 http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

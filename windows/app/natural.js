@@ -17,7 +17,8 @@ export function signIn(done) {
       if (over) return;
       code.textContent = now.code; open.disabled = false; msg.textContent = 'Waiting for you to enter the code';
       const look = async () => {
-        const s = Date.now() > now.until ? 'expired' : await now.poll();
+        let s;
+        try { s = Date.now() > now.until ? 'expired' : await now.poll(); } catch (e) { if (!over) { msg.textContent = reason(e); open.disabled = true; } return; }
         if (over) return;
         if (s === 'done') { d.close(); notice('Signed in to Natural BD.'); done(); return; }
         if (s === 'expired') { msg.textContent = 'The code ran out. Here is a new one.'; start(); return; }
@@ -32,8 +33,8 @@ export function signIn(done) {
 }
 
 /** Makes sure a video of Natural BD can be opened, asking to sign in when that is what's missing. Others pass straight through. */
-export async function allowed(url, go) {
+export async function allowed(url, go, again) {
   if (!natural.isNatural(url)) { go(); return; }
-  try { await natural.streams(url); } catch (e) { if (e.code === 'SIGNIN') { signIn(() => allowed(url, go)); return; } throw e; }
+  try { await natural.streams(url); } catch (e) { if (e.code === 'SIGNIN') { if (again) throw new Error('Natural BD still gives no video link, though you are signed in.'); signIn(() => allowed(url, go, true).catch((x) => notice(reason(x), 8000))); return; } throw e; }
   go();
 }

@@ -150,12 +150,21 @@ export const realUrl = async (url) => (isNatural(url) ? (await streams(url))[0].
 export async function account() {
   try { const r = await ask('/api/v1/auth/me'); return r.user ? { name: r.user.display_name || r.user.email || 'your account' } : null; } catch (e) { if (e.code === 'SIGNIN') return null; throw e; }
 }
-/** Starts signing in with a code, as the site does for TVs: {code, link, poll(), every (ms), until}. poll: 'waiting' | 'done' | 'expired' */
+/** Starts signing in with a code, as the site does for TVs: {code, link, poll(), every (ms), until}. poll: 'waiting' | 'done' | 'expired'; throws when the site took the code but this app still isn't signed in */
 export async function startSignIn(device) {
-  const r = await ask('/api/v1/auth/device/start', { name: device });
+  const r = await ask('/api/v1/auth/device/start', { name: device, web: true }).catch((e) => { // web: the sign-in comes as a cookie, as for its own pages
+    throw e.status === 429 ? new NaturalError('Natural BD wants a pause after so many codes. Try again in about ten minutes.', 'WAIT') : e;
+  });
   return {
     code: r.code, link: site.base + (r.link_path || '/link'), every: Math.max(3, r.interval || 4) * 1000, until: Date.now() + (r.expires_in || 600) * 1000,
-    poll: () => ask('/api/v1/auth/device/poll', { poll_id: r.poll_id }).then((x) => { if (x.httpStatus !== 200) return 'waiting'; forget(); return 'done'; }, (e) => { if (e.status === 404) return 'expired'; return 'waiting'; }),
+    poll: async () => {
+      let x;
+      try { x = await ask('/api/v1/auth/device/poll', { poll_id: r.poll_id }); } catch (e) { return e.status === 404 ? 'expired' : 'waiting'; }
+      if (x.httpStatus !== 200) return 'waiting';
+      forget();
+      if (await account()) return 'done';
+      throw new NaturalError('Natural BD took the code, but the sign-in did not reach this app (' + Object.keys(x).filter((k) => k !== 'httpStatus').join(', ') + ').', 'LOST');
+    },
   };
 }
 export const signOut = () => ask('/api/v1/auth/logout', {}).then(forget);

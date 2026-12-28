@@ -54,3 +54,18 @@ test('says what is missing: a sign-in, the line, the site', async () => {
   answer = { status: 401, data: '{}' }; assert.equal(await natural.account(), null);
   answer = null;
 });
+test('signing in: a cookie sign-in is asked for, and a code is never followed by another one', async () => {
+  let me = 401, poll = 202;
+  natural.setTransport(async ({ path, body }) => {
+    last = { path, body };
+    if (/start/.test(path)) return poll === 429 ? { status: 429, data: '{"error":"too_many_requests"}' } : { status: 200, data: '{"code":"123456","poll_id":"p","expires_in":600,"interval":3}' };
+    if (/poll/.test(path)) return { status: poll, data: '{"token":"x"}' };
+    return { status: me, data: me === 200 ? '{"user":{"display_name":"A"}}' : '{"error":"unauthorized"}' };
+  }, 'https://site');
+  const s = await natural.startSignIn('TV');
+  assert.deepEqual(last.body, { name: 'TV', web: true }); assert.equal(await s.poll(), 'waiting');
+  poll = 200; await assert.rejects(s.poll(), (e) => e.code === 'LOST' && /token/.test(e.message));
+  me = 200; assert.equal(await s.poll(), 'done');
+  poll = 404; assert.equal(await s.poll(), 'expired');
+  poll = 429; await assert.rejects(natural.startSignIn('TV'), (e) => e.code === 'WAIT');
+});
