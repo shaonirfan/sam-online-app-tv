@@ -49,9 +49,11 @@ export function setSources(list) { sources.splice.apply(sources, [0, sources.len
 /** Natural BD's titles: made-up addresses too, see natural.js. Not in [sources]: there are no folders to crawl. */
 export const NATURAL = 'http://natural.sam/';
 export const isNatural = (url) => url.indexOf(NATURAL) === 0;
+/** A TV channel: http://natural.sam/live/<channel> */
+export const isLive = (url) => url.indexOf(NATURAL + 'live/') === 0;
 /** Its title folder, for any address inside it. */
 export const titleFolder = (url) => url.replace(/^(http:\/\/natural\.sam\/[^/]+\/\d+\/(?:[^/]+\/)?).*$/, '$1');
-const naturalSources = [['movie', 'Movies'], ['series', 'Series']].map(([id, name]) => ({ id: 'n-' + id, name: name + ' · Natural BD', url: NATURAL + id + '/', isSeries: id === 'series', natural: true, shown: { name, members: [] } }));
+const naturalSources = [['movie', 'Movies'], ['series', 'Series'], ['live', 'Live TV']].map(([id, name]) => ({ id: 'n-' + id, name: name + ' · Natural BD', url: NATURAL + id + '/', isSeries: id === 'series', natural: true, shown: { name, members: [] } }));
 
 /** The source a real folder or file belongs to. */
 export function sourceFor(url) {

@@ -5,13 +5,13 @@
  *   http://natural.sam/series/<id>/Friends (1994)/Season 1/Friends S01E02.mp4
  * The real links are asked for when something is played.
  */
-import { NATURAL, isNatural, titleFolder } from './servers.js';
+import { NATURAL, isLive, isNatural, titleFolder } from './servers.js';
 import { decode, folderUrl, pad2, titleKey } from './names.js';
 import { setVirtual } from './scraper.js';
 import { addCopy } from './versions.js';
 
 let call = null;
-/** fn({path, body}) -> Promise({status, data}): sends one request with the site's network pass and sign-in. */
+/** fn({path, body}) -> Promise({status, data}): body undefined = GET, null = POST without one. It sends one request with the site's network pass and sign-in. */
 export function setTransport(fn, base) { call = fn; site.base = base; }
 export const site = { base: '' };
 export const isOn = () => !!call;
@@ -112,6 +112,31 @@ async function folder(url) {
 }
 setVirtual((url) => (isNatural(url) ? folder(folderUrl(url)) : null));
 
+// ---------------------------------------------------------------- live TV
+let seen = null;
+const show = (p) => { // "LIVE - Title; more"
+  const t = p && String(p.title || '').replace(/^live\s*[-:–]\s*/i, '').split(';')[0].replace(/[\s:]+$/, '').trim(), from = p && Date.parse(p.start), to = p && Date.parse(p.stop);
+  return t ? { title: t, from: from || 0, to: to || 0 } : null;
+};
+/** {channels: [{id, title, url, poster, group, now, next, sport}], groups: [name]}; now / next: {title, from, to} or null. Kept for a minute. */
+export async function channels(fresh) {
+  if (seen && !fresh && Date.now() - seen.at < 55000) return seen.data;
+  const r = await ask('/api/v1/livetv/channels'), had = {}, list = (r.channels || []).filter((c) => c.stream_name && c.health_state !== 'offline' && !had[c.stream_name] && (had[c.stream_name] = true)).map((c) => ({
+    id: c.stream_name, title: c.display_title || c.stream_name, url: NATURAL + 'live/' + enc(c.stream_name), poster: full(((c.logo || {}).url || '/livetv/logos/fallback.svg').trim()), group: c.group_name || 'More channels', now: show(c.now), next: show(c.next), sport: !!c.live_sport, live: true, quality: /x(\d+)/.test(c.resolution || '') ? RegExp.$1 + 'p' : '',
+  }));
+  seen = { at: Date.now(), data: { channels: list, groups: list.map((c) => c.group).filter((g, i, a) => a.indexOf(g) === i) } };
+  return seen.data;
+}
+/** What is on right now; the list can be a minute old, so a programme that has ended gives way to the next one. */
+export const onNow = (c) => { const t = Date.now(); return c.now && (!c.now.to || c.now.to > t) ? c.now : c.next && c.next.from <= t && c.next.to > t ? c.next : null; };
+/** A link lasts about an hour; then a new one has to be asked for. */
+async function liveStream(url) {
+  const id = decode(url.slice((NATURAL + 'live/').length));
+  const r = await ask('/api/v1/livetv/play/' + enc(id), null).catch((e) => { throw e.status === 409 ? new NaturalError('This channel is off the air right now.', 'NONE') : e; });
+  if (!r.playlist_url) throw new NaturalError('Natural BD gave no link for this channel.', 'NONE');
+  return [{ url: full(r.playlist_url), source: 'live', label: 'Live', quality: '', mkv: false, subs: [] }];
+}
+
 // ---------------------------------------------------------------- playing
 const pick = (d, at) => (at.kind === 'movie' ? d.streams : ((d.seasons || []).filter((s) => s.season === at.season)[0] || { episodes: [] }).episodes.filter((e) => e.episode === at.episode).map((e) => e.streams)[0]) || [];
 const full = (u) => (/^https?:/.test(u) ? u : site.base + u);
@@ -120,6 +145,7 @@ const full = (u) => (/^https?:/.test(u) ? u : site.base + u);
  * [{url, source, label: 'Server 1', quality, mkv, subs: [{url, lang, label}]}]
  */
 export async function streams(videoUrl) {
+  if (isLive(videoUrl)) return liveStream(videoUrl);
   const at = parse(videoUrl);
   if (!at) throw new NaturalError('This title is no longer on Natural BD.', 'NONE');
   const d = await details(at.kind, at.id), i = d.item || {}, body = { title: i.title, year: i.year, catalog_item_id: at.id, refresh: false };
@@ -168,4 +194,4 @@ export async function startSignIn(device) {
   };
 }
 export const signOut = () => ask('/api/v1/auth/logout', {}).then(forget);
-export { isNatural, titleFolder };
+export { isLive, isNatural, titleFolder };

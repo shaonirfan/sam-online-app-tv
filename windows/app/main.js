@@ -15,12 +15,12 @@ import * as natural from '../../tizen/src/natural.js';
 import { allowed, setup as setupNatural } from './natural.js';
 import { app } from './app.js';
 import { Player } from './player.js';
-import { FolderPage, HistoryPage, HomePage, LibraryPage, MyListPage, NaturalPage, SearchPage, SettingsPage } from './pages.js';
+import { FolderPage, HistoryPage, HomePage, LibraryPage, LivePage, MyListPage, NaturalPage, SearchPage, SettingsPage } from './pages.js';
 import { categories, setWatched, watched } from './library.js';
 import { closeMenu, dialog, button, h, icon, iconButton, menu, menuOpen, notice, number, reason } from './ui.js';
 
 if (window.SAM_PREVIEW) { const p = JSON.parse(JSON.stringify(window.SAM_PREVIEW)); setSources(p.categories); if (p.circleApi) setCircleApi(p.circleApi); if (p.gemini) setGemini(p.gemini); if (p.os) configure(p.os); }
-const root = document.documentElement, KINDS = { home: HomePage, library: LibraryPage, natural: NaturalPage, folder: FolderPage, search: SearchPage, mylist: MyListPage, history: HistoryPage, settings: SettingsPage };
+const root = document.documentElement, KINDS = { home: HomePage, library: LibraryPage, natural: NaturalPage, live: LivePage, folder: FolderPage, search: SearchPage, mylist: MyListPage, history: HistoryPage, settings: SettingsPage };
 let trail = [], at = -1, player = null;
 if (store.settings.skip == null) store.settings.skip = 10;
 if (store.settings.player == null) store.settings.player = 'app';
@@ -36,7 +36,7 @@ document.getElementById('app').append(
   h('footer.status', [bar.servers, bar.index, h('span.grow'), bar.pot, bar.update]));
 const movies = categories.filter((c) => !c.isSeries), series = categories.filter((c) => c.isSeries);
 nav.append(link('Home', 'home', 'home'), link('My list', 'list', 'mylist'), link('History', 'history', 'history'), h('h3', 'Movies'), ...movies.map((c) => link(c.name, 'film', 'library', c)), ...(series.length ? [h('h3', 'Series'), ...series.map((c) => link(c.name, 'tv', 'library', c))] : []),
-  h('h3', 'Natural BD'), link('Movies', 'film', 'natural', { id: 'movie' }), link('Series', 'tv', 'natural', { id: 'series' }));
+  h('h3', 'Natural BD'), link('Live TV', 'live', 'live'), link('Movies', 'film', 'natural', { id: 'movie' }), link('Series', 'tv', 'natural', { id: 'series' }));
 
 function paintFrame() {
   const p = app.page(), id = p && (p.name === 'library' || p.name === 'natural' ? p.name + ':' + p.id : p.name);
@@ -76,6 +76,8 @@ Object.assign(app, {
   async playItem(item, how) {
     try { await app.play(await catalog.resolvePlay(item), how); } catch (e) { if (/Nothing playable/.test(e.message)) app.go('folder', item); else notice("Couldn't play " + displayTitle(item.title) + ': ' + reason(e), 5000); }
   },
+  /** A TV channel, with the others behind the next / previous buttons. */
+  watch(channels, c, how) { app.play({ queue: channels.map((x) => ({ ...x })), index: Math.max(0, channels.findIndex((x) => x.url === c.url)), start: 0 }, how); },
   async resume(p) { app.play(await catalog.siblingsPlan(p.url, p.seriesTitle, p.poster)); },
   /** how: 'pot' or 'app'; otherwise the player chosen in Settings. */
   async play(plan, how) {
@@ -103,10 +105,10 @@ Object.assign(app, {
 
   // ---------------------------------------------------------------- PotPlayer
   async potPlay(plan) {
-    let items = plan.queue.slice(plan.index);
+    let items = plan.queue[plan.index].live ? [plan.queue[plan.index]] : plan.queue.slice(plan.index);
     const it = items[0], ours = {};
     if (potOff) { notice('PotPlayer is already playing a video from here. Close it first.', 5000); return false; }
-    const last = {}, save = () => Object.keys(last).forEach((url) => { const q = items.find((i) => i.url === url), l = last[url]; if (q && l.pos >= 3000) store.saveProgress({ url, title: q.title, seriesTitle: q.seriesTitle, parentUrl: q.parentUrl, poster: q.poster, pos: l.pos, dur: l.dur, at: l.at }); });
+    const last = {}, save = () => Object.keys(last).forEach((url) => { const q = items.find((i) => i.url === url), l = last[url]; if (q && !q.live && l.pos >= 3000) store.saveProgress({ url, title: q.title, seriesTitle: q.seriesTitle, parentUrl: q.parentUrl, poster: q.poster, pos: l.pos, dur: l.dur, at: l.at }); });
     potOff = sam.onPot((e) => {
       if (e.closed) { potOff(); potOff = null; save(); bar.pot.replaceChildren(); if (!player && app.page().shown) app.page().shown(); return; }
       e = { ...e, url: ours[e.url] || e.url };

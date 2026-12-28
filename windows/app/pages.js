@@ -65,8 +65,8 @@ export class HomePage {
   constructor() {
     this.name = 'home'; this.title = 'Home';
     this.el = h('div.page.home');
-    this.top = h('section.shelf'); this.mine = h('section.shelf');
-    this.el.append(this.top, this.mine);
+    this.top = h('section.shelf'); this.mine = h('section.shelf'); this.tv = h('section.shelf', { hidden: true });
+    this.el.append(this.top, this.mine, this.tv);
     const saved = catalog.savedRows();
     this.rows = categories.map((cat) => {
       const r = { cat, items: saved[cat.id] || [], el: h('section.shelf') };
@@ -131,7 +131,14 @@ export class HomePage {
       }
     }));
   }
-  shown() { this.library(); }
+  /** The person's channels, then those with live sport. */
+  async channels() {
+    const l = await natural.channels().catch(() => null);
+    if (!l) return;
+    const mine = l.channels.filter(isFavourite), list = mine.concat(l.channels.filter((c) => c.sport && !mine.includes(c)));
+    this.shelf(this.tv, 'Live TV', list.map((c) => channelCard(c, mine.length > 1 && mine.includes(c) ? mine : l.channels, () => this.channels())), () => app.go('live'));
+  }
+  shown() { this.library(); this.channels(); }
   reload() { forgetMemory(); this.refresh(); notice('Refreshing'); }
 }
 
@@ -246,6 +253,55 @@ export class NaturalPage {
   destroy() { this.dead = true; this.list.destroy(); }
 }
 
+// ------------------------------------------------------------------ live TV
+const favourites = () => store.load('channels', []);
+const isFavourite = (c) => favourites().includes(c.id);
+function toggleFavourite(c) { const l = favourites(), on = !l.includes(c.id); store.save('channels', on ? l.concat(c.id) : l.filter((x) => x !== c.id)); notice(on ? c.title + ' added to your channels' : c.title + ' removed from your channels'); }
+const hour = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+/** One channel: logo, name, what is on. all: the list to zap through. */
+function channelCard(c, all, changed) {
+  const on = natural.onNow(c), after = c.next && c.next !== on && c.next.from > Date.now() ? c.next : null, part = on && on.to > on.from ? (Date.now() - on.from) / (on.to - on.from) : 0;
+  const star = h('span.star' + (isFavourite(c) ? '.on' : ''), { title: isFavourite(c) ? 'Remove from your channels' : 'Add to your channels', onclick: (e) => { e.stopPropagation(); toggleFavourite(c); changed(); } }, icon('star', 16));
+  return h('button.channel', { 'data-c': c.id, title: [c.title, on && 'Now: ' + on.title, after && hour(after.from) + ': ' + after.title].filter(Boolean).join('\n'), onclick: () => app.watch(all, c), oncontextmenu: (e) => {
+    e.preventDefault();
+    menu({ x: e.clientX, y: e.clientY }, [{ label: 'Watch', go: () => app.watch(all, c, 'app') }, app.pot.path && { label: 'Open in PotPlayer', go: () => app.watch(all, c, 'pot') }, { label: isFavourite(c) ? 'Remove from your channels' : 'Add to your channels', go: () => { toggleFavourite(c); changed(); } }]);
+  } }, [h('img', { src: c.poster, alt: '', loading: 'lazy', draggable: 'false', onerror: (e) => { e.target.style.visibility = 'hidden'; } }), h('div', [h('div.name', c.title), h('div.sub', on ? on.title : c.sport ? 'Live sport' : ''), on && part > 0 && part < 1 && h('div.prog', h('i', { style: 'width:' + Math.round(part * 100) + '%' }))]), star]);
+}
+export class LivePage {
+  constructor() {
+    this.name = 'live'; this.title = 'Live TV'; this.group = '';
+    this.el = h('div.page.live');
+    this.count = h('span.count'); this.tabs = h('div.seg'); this.body = h('div');
+    this.find = h('input.filter', { type: 'text', placeholder: 'Find a channel or programme', spellcheck: 'false', oninput: () => this.paint() });
+    this.el.append(h('header.bar', [h('h1', 'Live TV'), this.count]), h('div.bar.sticky', [this.find, this.tabs]), this.body);
+    this.body.append(busy('Reading the channels'));
+    this.load();
+    this.timer = setInterval(() => { if (this.el.isConnected && !document.documentElement.classList.contains('playing')) this.load(); }, 60000);
+  }
+  async load(fresh) {
+    try { this.data = await natural.channels(fresh); } catch (e) {
+      if (!this.dead && !this.data) this.body.replaceChildren(problem("Can't open live TV", reason(e), [button('Try again', 'refresh', () => { this.body.replaceChildren(busy('Reading the channels')); this.load(true); }, 'primary')]));
+      return;
+    }
+    if (!this.dead) this.paint();
+  }
+  paint() {
+    if (!this.data) return;
+    const all = this.data.channels, q = normalize(this.find.value), mine = all.filter(isFavourite), again = () => this.paint();
+    const hit = (c) => !q || normalize([c.title, (natural.onNow(c) || {}).title].join(' ')).includes(q), group = this.data.groups.includes(this.group) ? this.group : '';
+    const list = all.filter((c) => (!group || c.group === group) && hit(c)), sport = !group && !q ? all.filter((c) => c.sport) : [];
+    this.count.textContent = plural(list.length, 'channel');
+    this.tabs.replaceChildren(...[''].concat(this.data.groups).map((g) => h('button' + (g === group ? '.on' : ''), { onclick: () => { this.group = g; this.el.scrollTop = 0; this.paint(); } }, g || 'All')));
+    const zap = this.data.channels, part = (title, l, own) => l.length > 0 && h('section', [title && h('h2', title), h('div.channels', l.map((c) => channelCard(c, own && l.length > 1 ? l : zap, again)))]);
+    const focus = document.activeElement && document.activeElement.dataset.c;
+    this.body.replaceChildren(...(list.length ? [!group && !q && part('Your channels', mine, true), part('Live sport now', sport), ...(group || q ? [part('', list)] : this.data.groups.map((g) => part(g, list.filter((c) => c.group === g))))].filter(Boolean) : [problem('No channel matches', 'Try fewer letters, or choose All.')]));
+    if (focus) { const e = this.body.querySelector('[data-c="' + CSS.escape(focus) + '"]'); if (e) e.focus({ preventScroll: true }); }
+  }
+  shown() { this.load(); }
+  reload() { this.load(true); }
+  destroy() { this.dead = true; clearInterval(this.timer); }
+}
+
 // ------------------------------------------------------------------ search, my list, history
 export class SearchPage {
   constructor(q) {
@@ -253,7 +309,7 @@ export class SearchPage {
     this.el = h('div.page');
     this.h1 = h('h1'); this.count = h('span.count'); this.tabs = h('div.seg'); this.body = h('div');
     this.list = new Listing(this.el);
-    this.el.append(h('header.bar', [this.h1, this.count]), h('div.bar.sticky', [this.tabs, h('span.grow'), this.list.tools]), this.body, this.list.el);
+    this.el.append(h('header.bar', [this.h1, this.count]), h('div.bar.sticky', [this.tabs, h('span.grow'), this.list.tools]), this.tv = h('section', { hidden: true }), this.body, this.list.el);
     this.set(q || '');
   }
   set(q) {
@@ -262,6 +318,13 @@ export class SearchPage {
     if (this.askedFor !== q) { this.askedFor = q; this.far = []; clearTimeout(this.wait); if (q.length > 1) this.wait = setTimeout(() => natural.search(q).then((l) => { if (this.q === q) { this.far = l; this.join(); this.paint(); } }, () => {}), 300); }
     this.join();
     this.paint();
+    natural.channels().then((l) => {
+      if (this.q !== q) return;
+      const n = normalize(q).replace(/ /g, ''), hits = n.length > 1 ? l.channels.filter((c) => normalize(c.title).replace(/ /g, '').includes(n)).slice(0, 12) : [];
+      this.tv.hidden = !hits.length;
+      this.tv.replaceChildren(...(hits.length ? [h('h2', 'Live TV'), h('div.channels', hits.map((c) => channelCard(c, l.channels, () => this.set(this.q))))] : []));
+      if (!this.hits.length && hits.length) this.body.replaceChildren();
+    }, () => {});
   }
   /** Natural BD's matches between the others: a title that is on both is shown once. */
   join() {
@@ -275,7 +338,7 @@ export class SearchPage {
     const k = { all: this.hits, movies: this.hits.filter((r) => !r.isSeries), series: this.hits.filter((r) => r.isSeries) };
     this.tabs.replaceChildren(...[['all', 'All'], ['movies', 'Movies'], ['series', 'Series']].map(([id, l]) => h('button' + (this.kind === id ? '.on' : ''), { onclick: () => { this.kind = id; this.paint(); } }, l + ' ' + number(k[id].length))));
     const items = k[this.kind];
-    this.body.replaceChildren(...(items.length || !this.q ? [] : [problem('No titles found', index.building ? 'The servers are still being read, so the list is not complete yet.' : 'Check the spelling, or try fewer words.')]));
+    this.body.replaceChildren(...(items.length || !this.q || !this.tv.hidden ? [] : [problem('No titles found', index.building ? 'The servers are still being read, so the list is not complete yet.' : 'Check the spelling, or try fewer words.')]));
     this.list.el.hidden = !items.length;
     this.list.set(items);
   }

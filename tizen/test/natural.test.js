@@ -69,3 +69,16 @@ test('signing in: a cookie sign-in is asked for, and a code is never followed by
   poll = 404; assert.equal(await s.poll(), 'expired');
   poll = 429; await assert.rejects(natural.startSignIn('TV'), (e) => e.code === 'WAIT');
 });
+test('channels: what is on, no doubles, and a link of their own', async () => {
+  const at = (m) => new Date(Date.now() + m * 60000).toISOString(), c = (n, x) => Object.assign({ stream_name: n, display_title: n, health_state: 'healthy', logo: { url: '/l.png' }, group_name: 'G' }, x);
+  natural.setTransport(async ({ path, body }) => {
+    last = { path, body };
+    if (/channels/.test(path)) return { status: 200, data: JSON.stringify({ channels: [c('A b', { now: { title: 'LIVE - One; x', start: at(-60), stop: at(-1) }, next: { title: 'Two:', start: at(-1), stop: at(30) } }), c('A b'), c('Off', { health_state: 'offline' })] }) };
+    return /Gone/.test(path) ? { status: 409, data: '{}' } : { status: 200, data: '{"playlist_url":"/hls/x.m3u8?vt=1"}' };
+  }, 'https://site');
+  const l = (await natural.channels(true)).channels;
+  assert.equal(l.length, 1); assert.equal(l[0].poster, 'https://site/l.png'); assert.equal(l[0].now.title, 'One'); assert.equal(natural.onNow(l[0]).title, 'Two');
+  assert.equal(serverName(l[0].url), 'Natural BD'); assert.equal((await natural.streams(l[0].url))[0].url, 'https://site/hls/x.m3u8?vt=1');
+  assert.deepEqual(last, { path: '/api/v1/livetv/play/A%20b', body: null });
+  await assert.rejects(natural.streams('http://natural.sam/live/Gone'), /off the air/);
+});

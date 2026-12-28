@@ -3,7 +3,12 @@
 Everything under /api needs the pass; links only come to someone signed in. POST /approve plays the person entering the code."""
 import http.server, json, re, sys, time, urllib.parse
 PORT, VIDEO = int(sys.argv[1]), open(sys.argv[2], "rb").read()
-S = {"web": False, "approved": False, "passes": 0, "lock": False, "log": []}
+TS = [open(f, "rb").read() for f in sys.argv[3:]]  # two-second pieces for the TV channels
+T0 = time.time()
+def iso(d): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + d))
+def channel(name, title, group, **k): return dict({"stream_name": name, "display_title": title, "resolution": "640x360", "health_state": "healthy", "logo": {"url": "/logo.svg"}, "group_id": 1, "group_name": group}, **k)
+CHANNELS = [channel("OneHD", "One Sports", "Sports", live_sport=True, now={"title": "LIVE - Test Match; day 2", "start": iso(-1800), "stop": iso(1800)}, next={"title": "News Hour", "start": iso(1800), "stop": iso(5400)}), channel("Two", "Channel Two", "Bangla"), channel("Closed", "Closed TV", "Bangla", health_state="offline"), channel("Three", "Three News", "News"), channel("Air", "Off Air", "News")]
+S = {"token": 0, "dead": [], "web": False, "approved": False, "passes": 0, "lock": False, "log": []}
 def item(i, kind, title, year, **k): return dict({"id": i, "media_type": kind, "tmdb_id": 9000 + i, "title": title, "original_title": title, "year": year, "poster_url": "", "genres": ["Drama"], "languages": ["English"], "updated_at": "2026-12-28T09:00:00+06:00"}, **k)
 MOVIES = [item(1, "movie", "Hevc Film", 2024), item(2, "movie", "Part 2: The Test/Return", 2025)] + [item(100 + n, "movie", f"Natural Title {n}", 2000 + n % 25) for n in range(150)]
 SERIES = [item(3, "series", "Natural Show", 2021), item(4, "series", "Some Show", 2020)]
@@ -31,6 +36,15 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/pass": S["passes"] += 1; return self.out(200, {"pass": f"p{S['passes']}", "asn": 1})
         if p == "/approve": S["approved"] = True; return self.out(200, {})
         if p == "/state": return self.out(200, S)
+        if p == "/expire": S["dead"] = list(range(S["token"] + 1)); return self.out(200, {})  # every link given so far runs out
+        if p == "/logo.svg": return self.out(200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path fill="#c33" d="M0 0h10v10H0z"/></svg>', "image/svg+xml")
+        if p.startswith("/livetv/hls/"):
+            if int(q.get("vt", 0)) in S["dead"]: return self.out(403, "expired", "text/plain")
+            if p.endswith("index.m3u8"): return self.out(200, f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n{p.replace('index', 'mono')}?vt={q['vt']}\n", "application/vnd.apple.mpegurl")
+            if p.endswith("mono.m3u8"):
+                n = int((time.time() - T0) / 2) + 4
+                return self.out(200, f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{n - 4}\n" + "".join(f"#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\n{p.replace('mono.m3u8', str(i))}.ts?vt={q['vt']}\n" for i in range(n - 4, n)), "application/vnd.apple.mpegurl")
+            return self.out(200, TS[int(re.search(r"(\d+)\.ts", p)[1]) % len(TS)], "video/MP2T")
         if p.startswith("/vod/"):
             if "/broken-" in p: return self.out(404, "gone", "text/plain")
             m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or ""); a = int(m[1]) if m else 0; z = min(int(m[2] or len(VIDEO) - 1), len(VIDEO) - 1) if m else len(VIDEO) - 1
@@ -48,6 +62,13 @@ class H(http.server.BaseHTTPRequestHandler):
             if not i: return self.out(404, {"error": "not found"})
             if m[1] == "movie": return self.out(200, {"item": i[0], "streams": links("m" + m[2], signed=signed)})
             return self.out(200, {"item": i[0], "seasons": [{"season": s, "episodes": [{"season": s, "episode": e, "title": "x", "streams": links(f"s{m[2]}-{s}-{e}", s, e, signed)} for e in (1, 2, 3)]} for s in (1, 2)]})
+        if p == "/api/v1/livetv/channels": return self.out(200, {"channels": CHANNELS, "count": len(CHANNELS)})
+        m = re.match(r"/api/v1/livetv/play/(\w+)$", p)
+        if m:
+            if self.command != "POST": return self.out(405, {"error": "method"})
+            if not signed: return self.out(401, {"error": "unauthorized"})
+            if m[1] == "Air": return self.out(409, {"error": "unavailable"})
+            S["token"] += 1; return self.out(200, {"playlist_url": f"/livetv/hls/{m[1]}/index.m3u8?vt={S['token']}", "stream_name": m[1], "expires_at": iso(3600)})
         j = json.loads(body) if body else {}
         if p == "/api/streams/movie" and set(j) == {"title", "year", "catalog_item_id", "refresh"}: return self.out(200, {"streams": links("m%d" % j["catalog_item_id"], signed=signed)})
         if p == "/api/streams/episode" and set(j) == {"title", "year", "catalog_item_id", "refresh", "season", "episode"}: return self.out(200, {"streams": links("s%d-%d-%d" % (j["catalog_item_id"], j["season"], j["episode"]), signed=signed)})

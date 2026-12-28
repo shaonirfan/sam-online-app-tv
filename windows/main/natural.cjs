@@ -7,7 +7,7 @@ const { session } = require('electron');
 
 const at = (() => { try { return JSON.parse(process.env.SAM_PREVIEW || '{}').natural; } catch (e) { return null; } })() || {};
 const BASE = at.base || 'https://naturalbd.com', PASS = at.pass || 'https://check.srzone.live/pass';
-const RENEW = 8 * 60 * 1000, POST = /^\/api\/(streams\/(movie|episode)|v1\/auth\/(logout|device\/(start|poll)))$/;
+const RENEW = 8 * 60 * 1000, POST = /^\/api\/(streams\/(movie|episode)|v1\/livetv\/play\/[\w.%-]+|v1\/auth\/(logout|device\/(start|poll)))$/;
 let got = 0, asking = null;
 
 const jar = () => session.fromPartition('persist:naturalbd');
@@ -25,12 +25,12 @@ async function pass(again) {
   await asking;
 }
 
-/** o: {path, body}: a path on the site, sent as JSON when there is a body. -> {status, data} */
+/** o: {path, body}: a path on the site, sent as JSON when there is a body (null: a POST without one). -> {status, data} */
 async function request(o) {
   const url = new URL(String(o.path), BASE);
   if (url.origin !== new URL(BASE).origin || (o.body !== undefined && !POST.test(url.pathname))) throw new Error('Not allowed');
   const send = async () => {
-    const r = await jar().fetch(url.href, { method: o.body === undefined ? 'GET' : 'POST', credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(20000), ...(o.body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o.body) }) });
+    const r = await jar().fetch(url.href, { method: o.body === undefined ? 'GET' : 'POST', credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(20000), ...(o.body == null ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o.body) }) });
     return { status: r.status, data: await r.text() };
   };
   await pass();
