@@ -62,8 +62,9 @@ export function parseSubtitle(text) {
     });
   } else {
     const re = /(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})[ \t]*-->[ \t]*(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})[^\n]*\n([\s\S]*?)(?=\n[ \t]*\n|$(?![\s\S]))/g;
+    const all = text + '\n\n'; // joined once: doing it for every line froze TVs on long files
     let m;
-    while ((m = re.exec(text + '\n\n'))) {
+    while ((m = re.exec(all))) {
       const t = clean(m[9]);
       if (t) cues.push({ s: time(m[1], m[2], m[3], m[4]), e: time(m[5], m[6], m[7], m[8]), t });
     }

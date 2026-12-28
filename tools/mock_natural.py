@@ -13,12 +13,13 @@ def item(i, kind, title, year, **k): return dict({"id": i, "media_type": kind, "
 MOVIES = [item(1, "movie", "Hevc Film", 2024), item(2, "movie", "Part 2: The Test/Return", 2025)] + [item(100 + n, "movie", f"Natural Title {n}", 2000 + n % 25) for n in range(150)]
 SERIES = [item(3, "series", "Natural Show", 2021), item(4, "series", "Some Show", 2020)]
 SUB = "1\n00:00:00,000 --> 00:00:04,000\nHe kicked the bucket, didn't he?\n\n2\n00:00:04,500 --> 00:00:11,000\nThat was a close call.\n"
+LONG = SUB + "".join(f"\n{i + 3}\n{(12 + i * 4) // 3600:02d}:{(12 + i * 4) // 60 % 60:02d}:{(12 + i * 4) % 60:02d},000 --> {(15 + i * 4) // 3600:02d}:{(15 + i * 4) // 60 % 60:02d}:{(15 + i * 4) % 60:02d},000\nএটা একটা সাধারণ সাবটাইটেল লাইন {i}\nআরেকটা সারি\n" for i in range(1800))
 def links(name, season=None, episode=None, signed=True):
     out = []
     for n, (src, q) in enumerate((("broken", "1080p"), ("ebox", "1080p"), ("ICC FTP", "720p"))):
         v = f"/vod/movie/{src.replace(' ', '')}-{name}.mp4"
-        out.append({"source": src, "source_label": f"Server - {n + 1}", "title": name, "quality": q, "url": "", "direct_playback_url": v if signed else "", "playback_url": "", "media": {"container": "mp4"},
-                    "subtitles": [{"label": "English", "language": "en", "url": f"/subs/{name}" if signed else ""}, {"label": "Bangla (auto-translated)", "language": "bn", "url": f"/subs/{name}" if signed else ""}]})
+        out.append({"source": src, "source_label": f"Server - {n + 1}", "title": name, "quality": q, "url": "", "direct_playback_url": v if signed else "", "playback_url": f"/vod/movie/stream-{name}.mp4" if signed and src == "broken" and name == "m100" else "", "media": {"container": "mp4"},
+                    "subtitles": [{"label": "English", "language": "en", "url": f"/subs/{name}" if signed else ""}, {"label": "Bangla (auto-translated)", "language": "bn", "url": f"/subs/{name}" if signed else ""}] + [{"label": f"Bangla {k}", "language": "bn", "url": f"/subs/{k}{name}" if signed else ""} for k in range(6)]})
         if season: out[-1].update(season=season, episode=episode)
     return out
 class H(http.server.BaseHTTPRequestHandler):
@@ -52,7 +53,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out(206 if m else 200, VIDEO[a:z + 1], "video/mp4", Accept_Ranges="bytes", **({"Content_Range": f"bytes {a}-{z}/{len(VIDEO)}"} if m else {}))
         c = self.cookies(); signed = c.get("session") == "good"
         if c.get("net_pass") != f"p{S['passes']}": return self.out(403, {"error": "network_not_allowed", "reason": "no_pass"})
-        if p.startswith("/subs/"): return self.out(200 if signed else 401, SUB if signed else "{}", "text/plain")
+        if p.startswith("/subs/"): return self.out(200 if signed else 401, LONG if signed else "{}", "text/plain")
         if p == "/api/v1/catalog/facets": return self.out(200, {"years": [2025, 2024], "genres": ["Drama", "Comedy"], "languages": ["ar", "English"]})
         if p == "/api/v1/catalog/browse":
             l = [i for i in (MOVIES if q["type"] == "movie" else SERIES) if q.get("q", "").lower() in i["title"].lower() and (not q.get("year") or str(i["year"]) == q["year"])]

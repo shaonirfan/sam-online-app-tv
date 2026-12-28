@@ -159,7 +159,7 @@ export async function streams(videoUrl) {
   const open = l.filter((s) => s.direct_playback_url || s.playback_url);
   if (!open.length) throw new NaturalError('Sign in to Natural BD first.', 'SIGNIN');
   return open.map((s) => ({
-    url: full(s.direct_playback_url || s.playback_url), source: s.source || '', label: String(s.source_label || s.source || 'Server').replace(/\s*-\s*/, ' '), quality: s.quality || '', mkv: /matroska/.test((s.media || {}).container || ''),
+    url: full(s.direct_playback_url || s.playback_url), hls: s.direct_playback_url && s.playback_url ? full(s.playback_url) : '', source: s.source || '', label: String(s.source_label || s.source || 'Server').replace(/\s*-\s*/, ' '), quality: s.quality || '', mkv: /matroska/.test((s.media || {}).container || ''),
     subs: (s.subtitles || []).filter((t) => t.url).map((t) => ({ url: full(t.url), lang: t.language || 'und', label: t.label || 'Subtitles' })),
   }));
 }

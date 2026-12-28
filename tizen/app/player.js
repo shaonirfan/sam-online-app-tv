@@ -26,6 +26,11 @@ import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, 
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
 export const lastError = { text: '', subs: '', seek: '' }; // shown under Settings > About this TV
 
+/** What the player is doing. Still there at the next start: the app was closed in the middle of it. */
+const mark = (text) => store.save('doing', text);
+export const crashed = store.load('doing', '');
+mark('');
+
 export function explainError(code) {
   if (/^NATURAL /.test(code)) return code.slice(8);
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
@@ -52,7 +57,7 @@ export class PlayerScreen {
 
   get item() { return this.queue[this.index]; }
   /** Where the video really comes from: for Natural BD the link of the server in use. */
-  get address() { return this.srcs && this.srcs.length ? this.srcs[this.src].url : this.item.url; }
+  get address() { const s = this.srcs && this.srcs[this.src]; return s ? (this.viaHls ? s.hls : s.url) : this.item.url; }
 
   build() {
     this.top = h('div', 'ptop');
@@ -95,6 +100,7 @@ export class PlayerScreen {
   }
 
   destroy() {
+    mark('');
     this.save();
     this.explain.stop();
     this.dead = true;
@@ -136,8 +142,10 @@ export class PlayerScreen {
 
   // ---------------------------------------------------------------- loading
   /** again: the same video from Natural BD's server number [again]. */
-  async load(index, start, again) {
+  async load(index, start, again, viaHls) {
     this.save();
+    this.viaHls = !!viaHls;
+    mark('getting the link of ' + this.queue[index].title);
     const gen = (this.gen = (this.gen || 0) + 1);
     this.index = index; this.ready = false; this.ended = false; this.error = null;
     this.sub = { kind: 'off' }; this.cues = null; this.offset = 0; this.folderSubs = []; this.onlineSub = null; this.phoneSub = null; this.mkv = null; this.closeStream(); this.pending = null; this.scrub = null;
@@ -169,7 +177,7 @@ export class PlayerScreen {
       this.src = Math.max(0, l.map((s) => s.source).indexOf(this.source));
       this.paint();
     } else if (again != null) this.src = again;
-    const own = this.srcs[this.src], url = this.address;
+    const own = this.srcs[this.src], url = own ? own.url : key; // the file itself, also when it is played as a stream
     // Before starting in the middle, make sure the TV can jump in this file at all.
     this.header = (own ? !own.mkv : /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url)) ? Promise.resolve(null) : openMkv(url);
     this.header.catch(() => {});
@@ -180,7 +188,8 @@ export class PlayerScreen {
     }
     this.wantStart = start || 0;
     this.openedAt = Date.now();
-    this.backend.open(url, start || 0);
+    mark('opening ' + (own ? own.source + (viaHls ? ' stream' : '') + ' ' + own.quality + ', ' : '') + this.item.title);
+    this.backend.open(this.address, start || 0);
     // Subtitles load alongside the video: a slow folder never delays the start.
     this.inside = undefined;
     this.readInside(url, gen);
@@ -200,12 +209,12 @@ export class PlayerScreen {
     natural.find(decode(lastSegment(folder)), !!(s && s.isSeries)).then((there) => { if (there && gen === this.gen && !this.dead) { this.copies = this.findCopies(); this.paint(); } });
   }
   /** The subtitle files Natural BD has for this video. */
-  async siteSubs(own) {
-    const l = await Promise.all(own.subs.slice(0, 8).map(async (s) => {
-      const text = await natural.siteText(s.url).catch(() => ''), cues = /-->|Dialogue:/.test(text) ? parseSubtitle(text) : null;
-      return cues && cues.length ? { url: s.url, text, cues, lang: String(s.lang).slice(0, 2).toLowerCase(), label: s.label } : null;
-    }));
-    return l.filter(Boolean);
+  siteSubs(own) {
+    // Only named here; the one that is chosen is fetched then. Reading them all at once was too much for a TV.
+    return own.subs.slice(0, 12).map((s) => {
+      let text = null;
+      return { url: s.url, lang: String(s.lang).slice(0, 2).toLowerCase(), label: s.label, get: () => text || (text = natural.siteText(s.url).then((t) => { if (!/-->|Dialogue:/.test(t)) throw new Error('No subtitle lines'); return t; })) };
+    });
   }
   /** Subtitle tracks inside the file. MKVs are read by the app itself; other files rely on AVPlay's list. */
   async readInside(url, gen) {
@@ -223,6 +232,7 @@ export class PlayerScreen {
 
   onReady() {
     this.ready = true;
+    mark('playing ' + this.item.title + (this.srcs.length ? ', ' + this.srcs[this.src].source + ' ' + this.srcs[this.src].quality + (this.viaHls ? ' stream' : '') : ''));
     this.setBuffering(false);
     this.readyGen = this.gen;
     this.paint();
@@ -262,6 +272,15 @@ export class PlayerScreen {
   hideUpNext() { clearInterval(this.countdown); this.upRow = null; this.upnext.classList.remove('show'); }
 
   onError(code) {
+    // The TV can't take this file as it is: the same one as a stream, as Natural BD's own pages play it.
+    const s = this.srcs && this.srcs[this.src];
+    if (s && s.hls && !this.viaHls && !(this.fallback === this.gen)) {
+      const at = this.ready ? this.lastPos || 0 : this.wantStart || 0;
+      lastError.text = code + ' (then tried as a stream) · ' + this.item.url.replace(/^.*\//, '');
+      this.ready = false;
+      this.load(this.index, at, this.src, true);
+      return;
+    }
     // One of Natural BD's servers is down: the next one may have it.
     if (this.srcs && this.srcs.length > 1 && ++this.tried < this.srcs.length) {
       const n = (this.src + 1) % this.srcs.length;
@@ -474,7 +493,7 @@ export class PlayerScreen {
   }
   explainSources(busy) {
     const shown = this.sub, moved = (same) => () => (same(this.sub) ? this.offset : 0), files = this.folderSubs.filter((f) => f.lang === 'en').concat(this.folderSubs.filter((f) => f.lang === 'und')), list = [];
-    const file = (f) => f.text ? sourceText(f.text, moved((s) => s.src === f)) : sourceFile(f.url, moved((s) => s.src === f)), ph = this.phoneSub, on = this.onlineSub, header = this.header;
+    const file = (f) => f.get ? async () => sourceText(await f.get(), moved((s) => s.src === f))() : sourceFile(f.url, moved((s) => s.src === f)), ph = this.phoneSub, on = this.onlineSub, header = this.header;
     const phoned = ph && sourceText(ph.text, () => ph.offset || 0), online1 = on && sourceText(on.text, () => on.offset || 0);
     // What is on screen comes first.
     if (shown.kind === 'online' && online1) list.push(online1);
@@ -556,9 +575,14 @@ export class PlayerScreen {
     if (choice.kind === 'online') { this.cues = parseSubtitle(this.onlineSub.text); this.offset = this.onlineSub.offset || 0; }
     if (choice.kind === 'file') {
       try {
-        const cues = choice.src.cues || (choice.src.cues = await fetchSubtitle(choice.src.url));
+        const f = choice.src, cues = f.cues || (f.cues = f.get ? parseSubtitle(await f.get()) : await fetchSubtitle(f.url));
         if (this.sub === choice) this.cues = cues;
-      } catch (e) { if (byUser) toast("Couldn't load this subtitle file"); }
+      } catch (e) {
+        if (byUser) { toast("Couldn't load this subtitle file"); return; }
+        if (this.sub !== choice) return;
+        const next = this.folderSubs.filter((f) => f.lang === choice.src.lang)[this.folderSubs.filter((f) => f.lang === choice.src.lang).indexOf(choice.src) + 1];
+        if (next && next.get) this.pick({ kind: 'file', src: next });
+      }
     }
   }
 
