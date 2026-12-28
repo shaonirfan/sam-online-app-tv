@@ -375,7 +375,7 @@ export function closeModal(m) {
   modals.splice(i, 1);
   m.el.parentNode.removeChild(m.el);
 }
-function openModal(body, cls, handle, onBack) {
+export function openModal(body, cls, handle, onBack) {
   const m = { el: h('div', 'modal', h('div', 'dialog ' + (cls || ''), body)), handle, back: () => { closeModal(m); if (onBack) onBack(); } };
   document.getElementById('modals').appendChild(m.el);
   modals.push(m);

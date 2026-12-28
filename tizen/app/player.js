@@ -17,7 +17,7 @@ import { normalize } from '../src/names.js';
 import * as store from '../src/store.js';
 import { decodePgs } from '../src/pgs.js';
 import { trackLabel, disambiguate, language } from '../src/tracks.js';
-import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, panelDialog, toast, topModal } from './ui.js';
+import { Row, button, closeModal, formatDuration, h, icon, listDialog, loading, messageDialog, openModal, panelDialog, toast, topModal } from './ui.js';
 
 /* global webapis */
 const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
@@ -60,13 +60,15 @@ export class PlayerScreen {
     this.pics = h('canvas', 'pics');
     this.spinner = loading('');
     this.note = h('div', 'resumed');
+    this.osd = h('div', 'osd');
     this.upnext = h('div', 'upnext');
     this.fail = h('div', 'pfail');
-    this.el = h('div', 'screen player', [this.pics, this.subs, this.ex, this.spinner, this.overlay, this.note, this.upnext, this.fail]);
+    this.el = h('div', 'screen player', [this.pics, this.subs, this.ex, this.spinner, this.overlay, this.osd, this.note, this.upnext, this.fail]);
   }
 
   show() {
     document.documentElement.classList.add('playing');
+    this.applySizes([this.subs, this.ex]);
     if (this.backend) return;
     this.cb = {
       ready: () => this.onReady(),
@@ -314,6 +316,19 @@ export class PlayerScreen {
     if (this.ended) { this.load(this.index, 0); return; }
     if (this.backend.playing()) this.backend.pause(); else this.backend.play();
   }
+  /** Remote's play and pause: only a line of text, the bars don't come up for it (they stay if they are open). */
+  playPause(play) {
+    if (!this.ready) return;
+    const was = this.isPlaying();
+    if (play == null || play !== was) this.toggle();
+    if (this.controls) { this.showControls(); return; }
+    const at = formatDuration(this.position()) + (this.dur ? ' / ' + formatDuration(this.dur) : '');
+    this.osd.textContent = ((play == null ? !was : play) ? 'Play' : 'Pause') + '   ' + at;
+    this.osd.style.top = (this.ex.firstChild ? this.ex.offsetTop + this.ex.offsetHeight + 16 : 54) + 'px'; // below the explanation
+    this.osd.classList.add('show');
+    clearTimeout(this.osdTimer);
+    this.osdTimer = setTimeout(() => this.osd.classList.remove('show'), 2000);
+  }
   seek(ms) {
     if (!this.ready || this.ended) return;
     const d = this.dur || 0, to = Math.max(0, d > 0 ? Math.min(ms, d - 1000) : ms);
@@ -508,11 +523,34 @@ export class PlayerScreen {
     if (online.isConfigured()) opts.push({ label: 'Search online (English)…', go: () => this.searchOnline() });
     if (this.onlineSub) opts.push({ label: 'Remove the online subtitle', go: () => this.dropOnline() });
     opts.push({ label: 'From phone…', go: () => this.phoneMenu() });
+    opts.push({ label: 'Text size…', go: () => this.sizeMenu() });
     if (this.cues) opts.push({ label: 'Subtitle sync…', go: () => this.syncMenu() });
     const x = this.explain.language;
     opts.push({ label: 'Explain in Bangla (Gemini)', selected: x === 'Bangla', go: () => this.explainIn('Bangla') }, { label: 'Explain in English (Gemini)', selected: x === 'English', go: () => this.explainIn('English') });
     if (x) opts.push({ label: 'Explanation off', go: () => this.explainIn('') });
-    listDialog('Subtitles', opts, (i) => { opts[i].go(); this.showControls(); });
+    listDialog('Subtitles', opts, (i) => { if (opts[i].go() !== 'quiet') this.showControls(); });
+  }
+  applySizes(els) { els[0].style.fontSize = 60 * store.settings.subSize / 100 + 'px'; els[1].style.fontSize = 44 * store.settings.exSize / 100 + 'px'; }
+  /** Two sliders over the film, with a sample of each text in its place. */
+  sizeMenu() {
+    const rows = [['subSize', 'Subtitle'], ['exSize', 'Explanation']].map(([key, name]) => { const v = h('b'); return { key, v, el: h('div', 'size', [h('span', '', name), h('i', '', '◀'), v, h('i', '', '▶')]) }; });
+    const s1 = h('div', 'subs', 'This is how subtitles look'), s2 = h('div', 'explain', [h('p', 'es', '💡 ব্যাখ্যার লেখা এমন দেখাবে'), h('p', 'en', '📝 This is the note under it')]);
+    let at = 0;
+    const paint = () => { rows.forEach((r, i) => { r.v.textContent = store.settings[r.key] + '%'; r.el.classList.toggle('focus', i === at); }); this.applySizes([this.subs, this.ex]); this.applySizes([s1, s2]); };
+    const end = () => { this.el.classList.remove('sizing'); this.el.removeChild(s1); this.el.removeChild(s2); };
+    this.controls = false; this.paint();
+    this.el.classList.add('sizing');
+    this.el.appendChild(s1); this.el.appendChild(s2);
+    const m = openModal([h('h2', '', 'Text size')].concat(rows.map((r) => r.el), h('p', '', 'Left and right change the size. OK when done.')), 'sizes', (k) => {
+      if (k === 'up') at = 0; else if (k === 'down') at = 1;
+      else if (k === 'left' || k === 'right') store.setSetting(rows[at].key, Math.max(50, Math.min(200, store.settings[rows[at].key] + (k === 'right' ? 10 : -10))));
+      else if (k === 'ok') { closeModal(m); end(); return true; }
+      paint();
+      return true;
+    }, end);
+    m.el.classList.add('clear'); // the samples in their real colors
+    paint();
+    return 'quiet';
   }
 
   audioMenu() {
@@ -629,9 +667,9 @@ export class PlayerScreen {
     if (this.error) return this.failRow.handle(k);
     if (this.upRow) return this.upRow.handle(k);
     this.lastTouch = Date.now();
-    if (k === 'playpause') { this.toggle(); this.showControls(); return true; }
-    if (k === 'play') { if (!this.backend.playing()) this.toggle(); this.showControls(); return true; }
-    if (k === 'pause') { this.backend.pause(); this.showControls(); return true; }
+    if (k === 'playpause') { this.playPause(); return true; }
+    if (k === 'play') { this.playPause(true); return true; }
+    if (k === 'pause') { this.playPause(false); return true; }
     if (k === 'stop') { this.exit(); return true; }
     if (k === 'next') { this.next(); return true; }
     if (k === 'prev') { this.prev(); return true; }
@@ -639,7 +677,7 @@ export class PlayerScreen {
     if (k === 'caption') { this.subtitleMenu(); return true; }
     if (!this.controls || this.focusBar) {
       if (k === 'left' || k === 'right') { this.focusBar = true; this.scrubBy(k === 'right' ? 1 : -1); return true; }
-      if (k === 'ok') { clearTimeout(this.seekTimer); if (this.scrub != null) this.commitIn(0); else { this.toggle(); this.focusBar = true; this.showControls(); } return true; }
+      if (k === 'ok') { clearTimeout(this.seekTimer); if (this.scrub != null) this.commitIn(0); else this.playPause(); return true; }
       if (!this.controls) { this.focusBar = true; this.showControls(); return true; }
       if (k === 'down') { this.focusBar = false; this.showControls(); }
       return true;

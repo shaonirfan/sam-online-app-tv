@@ -84,7 +84,7 @@ PREVIEW = {"gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retr
     "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OS}/api/v1"}}
 if os.environ.get("SERVE_ONLY"):  # keep the fake servers up for another browser
     print(json.dumps(PREVIEW), flush=True); mock.wait()
-KEY = {"back": 10009, "ok": 13, "left": 37, "up": 38, "right": 39, "down": 40, "play": 415, "pp": 10252, "ff": 417, "cc": 10221}
+KEY = {"back": 10009, "ok": 13, "left": 37, "up": 38, "right": 39, "down": 40, "play": 415, "pp": 10252, "pause": 19, "ff": 417, "cc": 10221}
 fails = []
 def check(name, ok, extra=""):
     print(("ok   " if ok else "FAIL ") + name, extra if not ok else "")
@@ -133,7 +133,11 @@ try:
         key("right", "right", "right"); check("next episode button", True); key("up"); key("right", "right", wait=80); page.wait_for_timeout(1200)
         t = page.evaluate("document.querySelector('video').currentTime"); check("two taps seek 20 s", 19 < t < 30, t)
         page.wait_for_timeout(5600); check("controls hide after 5 s", not page.evaluate("document.querySelector('.overlay').classList.contains('show')")); 
-        key("ok"); check("ok pauses", page.evaluate("document.querySelector('video').paused")); key("ok")
+        bars = lambda: page.evaluate("document.querySelector('.overlay').classList.contains('show')")
+        for k, w in (("ok", "Pause"), ("ok", "Play"), ("pp", "Pause"), ("play", "Play"), ("pause", "Pause"), ("pp", "Play")):
+            key(k); page.wait_for_timeout(250); check(f"{k}: {w} without the bars", page.evaluate("document.querySelector('video').paused") == (w == "Pause") and not bars() and re.match(w + r"   [\d:]+ / [\d:]+$", text(".osd.show")), (text(".osd.show"), bars()))
+            if w == "Pause" and k == "ok": shot("11b-pause")
+        page.wait_for_timeout(2300); check("the text goes away", text(".osd.show") == ""); key("down"); check("down brings the bars", bars()); key("ok"); check("and they stay while paused from there", bars() and page.evaluate("document.querySelector('video').paused")); key("ok"); page.wait_for_timeout(5600)
         key("cc"); page.wait_for_timeout(300); check("subtitle menu", "Search online" in text(".opt"), text(".opt")); shot("12-subs-menu")
         key("down", "ok"); page.wait_for_timeout(2500); check("online results", "downloads" in text(".opt"), text(".modal")); shot("13-online")
         key("ok"); page.wait_for_timeout(1800); check("login needed to download", "Log in" in text(".dialog"), text(".dialog"))
@@ -193,17 +197,21 @@ try:
             while not f() and time.time() - t < ms / 1000: page.wait_for_timeout(100)
             return f()
         pick_opt("Explain in Bangla"); check("asks for a key first", "Gemini API key" in text(".dialog h2") and wait_for(lambda: "Ready" in text(".pstate")), text(".dialog")); shot("37-key")
-        import cv2; qr = lambda n: next((r for k in (1, 1.5, 2, .75) for r in [cv2.QRCodeDetector().detectAndDecode(cv2.resize(cv2.imread(str(OUT / n)), None, fx=k, fy=k))[0]] if r), ""); link = qr("37-key.png"); check("key code can be read", re.fullmatch(re.escape(hub) + r"/#k=[2-9a-z]{12}\.[\w-]{128}", link) is not None, link)
+        import cv2; qr = lambda n: next((r for k in (1, 1.25, 1.5, 2, 3, .75) for d in (cv2.QRCodeDetector(), cv2.QRCodeDetectorAruco()) for r in [d.detectAndDecode(cv2.resize(cv2.imread(str(OUT / n)), None, fx=k, fy=k, interpolation=cv2.INTER_NEAREST if k > 1 else cv2.INTER_AREA))[0]] if r), ""); link = qr("37-key.png"); check("key code can be read", re.fullmatch(re.escape(hub) + r"/#k=[2-9a-z]{12}\.[\w-]{128}", link) is not None, link)
         kb = pw.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox"]); kp = kb.new_page(viewport={"width": 390, "height": 800}, device_scale_factor=2); kp.on("pageerror", lambda e: errors.append("key page: " + str(e)))
         kp.goto(link); kp.fill("#key", "wrong-key-123"); check("the link is used up at once", "#" not in kp.url, kp.url); kp.click("#gokey"); check("a wrong key is refused on both", wait_for(lambda: "accept this API key" in kp.text_content("#state")) and "accept this API key" in text(".pstate"), (kp.text_content("#state"), text(".pstate")))
         shot("38-key-again"); link2 = qr("38-key-again.png"); check("and gets a new code", link2 != link and "#k=" in link2, link2); kp.goto("about:blank"); kp.goto(link2); kp.screenshot(path=str(OUT / "39-key-phone.png")); page.evaluate("document.querySelector('video').currentTime=802"); kp.fill("#key", "good-key-0123"); kp.click("#gokey")
         check("a good key starts it", wait_for(lambda: "সে মারা গেছে" in text(".explain")), text(".explain") + text(".pstate")); check("the scene on screen comes first", "(201)" in text(".explain") or "(202)" in text(".explain"), text(".explain")); check("phone hears back about the key", wait_for(lambda: "has the key" in kp.text_content("#state")), kp.text_content("#state")); kb.close()
         said = json.dumps([m for v in topics.values() for m in v["old"]]); check("the key never passes readably", "good-key" not in said and "wrong-key" not in said and '\\"key\\"' in said, said[:300])
-        check("both subtitles together", "Inside line" in text(".subs") and "Kick the bucket" in text(".explain"), text(".subs")); page.wait_for_timeout(500); key("ok"); page.wait_for_timeout(300); check("progress above the controls", re.search(r"Explaining in Bangla: \d+ of 290 lines", text(".pexplain")) is not None, text(".pexplain")); shot("40-explained")
-        check("all lines, with pauses at the limit", wait_for(lambda: "Explanation ready" in text(".pexplain"), 60000), text(".pexplain")); key("ok")
+        check("both subtitles together", "Inside line" in text(".subs") and "Kick the bucket" in text(".explain"), text(".subs")); page.wait_for_timeout(500); shot("40b-outline"); key("down"); page.wait_for_timeout(300); check("progress above the controls", re.search(r"Explaining in Bangla: \d+ of 290 lines", text(".pexplain")) is not None, text(".pexplain")); shot("40-explained")
+        check("all lines, with pauses at the limit", wait_for(lambda: (bars() or key("up"), "Explanation ready" in text(".pexplain"))[1], 90000), text(".pexplain"))
         page.wait_for_timeout(300); page.evaluate("document.querySelector('video').currentTime=402"); check("follows a jump", wait_for(lambda: "(101)" in text(".explain")), text(".explain"))
         while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
-        key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); check("comes back by itself, from what was kept", wait_for(lambda: "সে মারা গেছে" in text(".explain"), 6000), text(".explain")); pick_opt("Explanation off"); check("off again", text(".explain") == "" and "Inside line" in text(".subs"), text(".explain"))
+        key("play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); check("comes back by itself, from what was kept", wait_for(lambda: "সে মারা গেছে" in text(".explain"), 6000), text(".explain")); 
+        size = lambda q: page.evaluate("q=>parseFloat(getComputedStyle(document.querySelector(q)).fontSize)", q)
+        pick_opt("Text size"); key("left", "left", "left", "down", "right", "right", "right", "right"); shot("41-size"); check("sizes change on the spot", size(".subs") == 42 and abs(size(".explain") - 61.6) < .1 and "70%" in text(".size") and "140%" in text(".size"), (size(".subs"), size(".explain"), text(".size")))
+        key("ok"); check("the samples go away", "how subtitles look" not in text(".player") and not bars(), text(".player")); page.wait_for_timeout(400); shot("42-sized"); kept = page.evaluate("JSON.stringify(localStorage)"); check("sizes are kept", '\\"subSize\\":70' in kept and '\\"exSize\\":140' in kept, kept[-300:])
+        pick_opt("Text size"); key("right", "right", "right", "down", "left", "left", "left", "left", "ok"); pick_opt("Explanation off"); check("off again", text(".explain") == "" and "Inside line" in text(".subs"), text(".explain"))
         # Subtitles sent from a phone: pair once, then every file shows up by itself.
         key("cc"); page.wait_for_timeout(300); n = page.evaluate("[...document.querySelectorAll('.opt')].map(e=>e.textContent).indexOf('From phone…')")
         while "From phone" not in focus(): key("down")

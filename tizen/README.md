@@ -29,6 +29,8 @@ Install a newer version the same way; My List and progress stay as long as the o
 - Settings shows when a new version exists, but it has to be installed as above.
 - The keyboard key on the search screen opens Samsung's own keyboard instead of voice search.
 
+Text size of subtitles and explanations: **Subtitles → Text size**.
+
 ## Difficult lines explained (Gemini)
 While a video plays: **Subtitles → Explain in Bangla** or **English**. The English subtitle (on screen, from the folder, inside the MKV, or found on OpenSubtitles) is explained 15 lines at a time from the scene on screen on, and shown at the top as a second subtitle. Everything done is kept on the TV. It needs your own key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey): scan the code on the TV and paste the key on the phone. The key passes through ntfy.sh encrypted with a one-time pad that only the QR code holds, and stays on the TV.
 

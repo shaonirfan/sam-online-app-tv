@@ -1,11 +1,9 @@
 package com.shaonirfan.samonline.tv.player
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,8 +12,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,20 +60,25 @@ fun ExplanationOverlay(
     Column(
         modifier
             .padding(horizontal = 60.dp)
-            .widthIn(max = 780.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.62f))
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .widthIn(max = 800.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (original) Line(Srt.plain(item.text), Color.White, 20)
         Line("💡 " + Srt.plain(e.simplified), gold, 21)
-        if (e.explanation.isNotBlank()) Line("📝 " + Srt.plain(e.explanation), gold.copy(alpha = 0.92f), 17)
+        if (e.explanation.isNotBlank()) Line("📝 " + Srt.plain(e.explanation), gold, 17)
     }
 }
 
+/** Black outline like the first subtitle's, no box: the picture stays visible and bright scenes stay readable. */
 @Composable
-private fun Line(text: String, color: Color, size: Int) = Text(
-    text, color = color, fontSize = size.sp, lineHeight = (size * 1.35f).sp, textAlign = TextAlign.Center,
-    modifier = Modifier.padding(vertical = 1.dp),
-)
+private fun Line(text: String, color: Color, size: Int) {
+    val edge = with(LocalDensity.current) { (size * 0.16f).sp.toPx() }
+    val base = TextStyle(fontSize = size.sp, lineHeight = (size * 1.35f).sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+    Box(Modifier.padding(vertical = 1.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text, color = Color.Black, style = base.copy(drawStyle = Stroke(width = edge, join = StrokeJoin.Round)),
+            modifier = Modifier.clearAndSetSemantics { },
+        )
+        Text(text, color = color, style = base)
+    }
+}
