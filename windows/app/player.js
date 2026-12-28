@@ -172,6 +172,9 @@ export class Player {
     try { this.copies = await natural.streams(it.url); } catch (e) { if (gen === this.gen && !this.dead) { if (again && e.code === 'DOWN') this.failed('CONNECTION'); else this.failed('NATURAL ' + reason(e)); } return; }
     if (gen !== this.gen || this.dead) return;
     this.copy = 0;
+    // The link is replaced a minute before it runs out: a blink instead of a frozen picture.
+    const left = this.copies[0].until - Date.now();
+    this.renewAt = left > 62000 ? Date.now() + left - 60000 : 0;
     this.engine.open(this.address, 0, { speed: 1 });
   }
   /** What is on, from the site's guide. */
@@ -274,8 +277,9 @@ export class Player {
     if (this.live && n % 5 === 0) {
       // The picture stands still although it should move: ask for a new link.
       const going = this.readyGen === this.gen && !this.error;
-      if (going && !e.p.pause && e.pos === this.lastPos) { if (++this.stuck > 15) { this.stuck = 0; if (!this.retune()) this.failed('CONNECTION'); } } else this.stuck = 0;
+      if (going && !e.p.pause && e.pos === this.lastPos) { if (++this.stuck > 7) { this.stuck = 0; if (!this.retune()) this.failed('CONNECTION'); } } else this.stuck = 0;
       this.lastPos = e.pos;
+      if (going && e.playing && this.renewAt && Date.now() > this.renewAt) { this.tune(this.index, true); return; }
       if (going && this.lost && Date.now() - this.playedAt > 60000) this.lost = 0;
       if (n % 300 === 0) this.guide();
     }

@@ -37,6 +37,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/approve": S["approved"] = True; return self.out(200, {})
         if p == "/state": return self.out(200, S)
         if p == "/expire": S["dead"] = list(range(S["token"] + 1)); return self.out(200, {})  # every link given so far runs out
+        if p == "/short": S["life"] = 68; return self.out(200, {})  # links that are nearly used up
         if p == "/logo.svg": return self.out(200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path fill="#c33" d="M0 0h10v10H0z"/></svg>', "image/svg+xml")
         if p.startswith("/livetv/hls/"):
             if int(q.get("vt", 0)) in S["dead"]: return self.out(403, "expired", "text/plain")
@@ -68,7 +69,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if self.command != "POST": return self.out(405, {"error": "method"})
             if not signed: return self.out(401, {"error": "unauthorized"})
             if m[1] == "Air": return self.out(409, {"error": "unavailable"})
-            S["token"] += 1; return self.out(200, {"playlist_url": f"/livetv/hls/{m[1]}/index.m3u8?vt={S['token']}", "stream_name": m[1], "expires_at": iso(3600)})
+            S["token"] += 1; return self.out(200, {"playlist_url": f"/livetv/hls/{m[1]}/index.m3u8?vt={S['token']}", "stream_name": m[1], "expires_at": iso(S.get("life", 3600))})
         j = json.loads(body) if body else {}
         if p == "/api/streams/movie" and set(j) == {"title", "year", "catalog_item_id", "refresh"}: return self.out(200, {"streams": links("m%d" % j["catalog_item_id"], signed=signed)})
         if p == "/api/streams/episode" and set(j) == {"title", "year", "catalog_item_id", "refresh", "season", "episode"}: return self.out(200, {"streams": links("s%d-%d-%d" % (j["catalog_item_id"], j["season"], j["episode"]), signed=signed)})

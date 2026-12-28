@@ -134,7 +134,7 @@ async function liveStream(url) {
   const id = decode(url.slice((NATURAL + 'live/').length));
   const r = await ask('/api/v1/livetv/play/' + enc(id), null).catch((e) => { throw e.status === 409 ? new NaturalError('This channel is off the air right now.', 'NONE') : e; });
   if (!r.playlist_url) throw new NaturalError('Natural BD gave no link for this channel.', 'NONE');
-  return [{ url: full(r.playlist_url), source: 'live', label: 'Live', quality: '', mkv: false, subs: [] }];
+  return [{ url: full(r.playlist_url), source: 'live', label: 'Live', quality: '', mkv: false, subs: [], until: Date.parse(r.expires_at) || 0 }];
 }
 
 // ---------------------------------------------------------------- playing
