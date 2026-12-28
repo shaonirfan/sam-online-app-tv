@@ -20,6 +20,9 @@ await build({
 const font = path.join(root, 'node_modules/@fontsource/noto-sans-bengali');
 copyFileSync(path.join(font, 'files/noto-sans-bengali-bengali-600-normal.woff2'), path.join(out, 'bangla.woff2'));
 copyFileSync(path.join(font, 'LICENSE'), path.join(out, 'bangla-LICENSE.txt'));
+// Not bundled or shortened: it runs as it is on Node 4 (2018 TVs).
+mkdirSync(path.join(out, 'service'));
+writeFileSync(path.join(out, 'service/service.js'), readFileSync(path.join(root, 'service/service.cjs'), 'utf8').replace("'@ROOTS@'", () => JSON.stringify(readFileSync(path.join(root, 'service/roots.pem'), 'utf8'))));
 writeFileSync(path.join(out, 'config.xml'), readFileSync(path.join(root, 'config.xml'), 'utf8').replace('@VERSION@', version));
 const wgt = path.join(dist, `SAM-Online-TV-Samsung-v${version}.wgt`);
 execFileSync('zip', ['-q', '-X', '-r', wgt, '.'], { cwd: out });

@@ -39,6 +39,21 @@ While a video plays: **Subtitles → From phone…**, scan the code, choose an `
 
 The phone's page is [`docs/index.html`](../docs/index.html) (GitHub Pages: Settings → Pages → Deploy from a branch → `main`, `/docs`). Files travel through [ntfy.sh](https://ntfy.sh) on a channel named by the TV's random code; anyone who knows the code can send to that TV, and *New code* replaces it. The TV connects there only after the code was shown once.
 
+## Natural BD and live TV
+Its movies and series are under **Natural BD** in the menu, on the first page, in the search, and among the copies of titles the other servers have too. The site opens only on its partner internet lines, and gives videos only to people with an account: the TV shows a code to scan, you sign in and confirm it on your phone. No password comes to the TV. Sign out under Settings.
+
+While watching a channel:
+
+| Key | |
+|---|---|
+| ▲ ▼ or CH | next / previous channel; press quickly to run through the names |
+| OK or ◀ | list of channels over the picture, ◀ ▶ there changes the group |
+| 0-9 | the channel's number |
+| ▶ | pause, add to *My channels*, sound, back to the last channel |
+| Back | closes what is open, then the channel |
+
+A Samsung web app can't send cookies to another site, so a small helper ([`service/`](service)) runs beside the app and talks to Natural BD. It answers only to this app on this TV. This uses the site's own web API: a change there can break it.
+
 ## Remote
 
 OK play/pause · ◀ ▶ seek 10 s (hold for faster) · ▲ ▼ controls · Back closes · ▶ on a poster plays it at once.
@@ -47,7 +62,7 @@ OK play/pause · ◀ ▶ seek 10 s (hold for faster) · ▲ ▼ controls · Back
 
 ```sh
 npm ci
-npm test                                  # logic, scraper, subtitles, strict AVPlay mock
+npm test                                  # logic, scraper, subtitles, the helper, strict AVPlay mock
 npm run build                             # dist/*.wgt (unsigned)
 python3 tools/preview.py /tmp/shots       # drives the app in Chrome with remote keys, saves screenshots
 ```

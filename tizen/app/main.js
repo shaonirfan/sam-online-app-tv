@@ -8,12 +8,14 @@ import { configure } from '../src/opensubtitles.js';
 import { setGemini } from '../src/explain.js';
 import { CategoriesScreen, FolderScreen, HomeScreen, MyListScreen, SearchScreen, SettingsScreen } from './screens.js';
 import { PlayerScreen } from './player.js';
+import { NaturalScreen, allowed, setup as setupNatural } from './natural.js';
+import { LivePlayer, LiveScreen, allChannels } from './live.js';
 import { KEYS, exitApp, registerKeys } from './platform.js';
 import { h, icon, messageDialog, toast, topModal } from './ui.js';
 
 const root = document.getElementById('app');
-const MENU = [['search', 'Search', 'search'], ['home', 'Home', 'home'], ['categories', 'Categories', 'grid'], ['mylist', 'My List', 'list'], ['settings', 'Settings', 'settings']];
-const TOP = { home: HomeScreen, search: SearchScreen, categories: CategoriesScreen, mylist: MyListScreen, settings: SettingsScreen };
+const MENU = [['search', 'Search', 'search'], ['home', 'Home', 'home'], ['live', 'Live TV', 'tv'], ['natural', 'Natural BD', 'movie'], ['categories', 'Categories', 'grid'], ['mylist', 'My List', 'list'], ['settings', 'Settings', 'settings']];
+const TOP = { home: HomeScreen, search: SearchScreen, live: LiveScreen, natural: NaturalScreen, categories: CategoriesScreen, mylist: MyListScreen, settings: SettingsScreen };
 const tops = {};       // top-level screens stay alive, so each keeps its focus and scroll position
 const stack = [];      // [top-level, folder, folder, player]
 let lastKey = Date.now(), resolving = false;
@@ -67,10 +69,30 @@ const nav = {
     const p = store.progressFor(item.url);
     nav.play({ queue: [{ url: item.url, title: item.title, seriesTitle: '', parentUrl: item.url.replace(/[^/]*$/, ''), poster: item.poster }], index: 0, start: store.inProgress(p) ? p.pos : 0 });
   },
-  play(plan) {
+  play(plan, sure) {
     if (current().player) return;
+    if (!sure) {
+      const from = current();
+      allowed(plan.queue[plan.index].url, () => { if (current() === from) nav.play(plan, true); }).catch((e) => toast(e.message, 6000));
+      return;
+    }
     const s = new PlayerScreen(plan, () => { if (current() === s) pop(); });
     push(s);
+  },
+  /** A TV channel; ▲ ▼ then go through [group]. */
+  async watch(channel, group) {
+    const from = current();
+    if (from.player || resolving) return;
+    resolving = true;
+    try {
+      const list = await allChannels();
+      await allowed(channel.url, () => {
+        if (current() !== from) return;
+        const s = new LivePlayer(list, list.channels.filter((c) => c.id === channel.id)[0] || channel, group, () => { if (current() === s) pop(); });
+        push(s);
+      });
+    } catch (e) { toast(e.message, 6000); }
+    resolving = false;
   },
   /** ▶ on a poster: resume point / first episode; opens the title page if nothing plays directly. */
   async quickPlay(item) {
@@ -127,6 +149,7 @@ document.addEventListener('keyup', (e) => { const s = current(); if (s && s.keyu
 (async () => {
   /* The browser preview (tools/preview.py) swaps in a fake server; a TV build never sets this. */
   if (window.SAM_PREVIEW) { setSources(window.SAM_PREVIEW.categories); if (window.SAM_PREVIEW.os) configure(window.SAM_PREVIEW.os); if (window.SAM_PREVIEW.phone) setPhoneServer(window.SAM_PREVIEW.phone); if (window.SAM_PREVIEW.gemini) setGemini(window.SAM_PREVIEW.gemini); }
+  setupNatural(window.SAM_PREVIEW && window.SAM_PREVIEW.natural);
   registerKeys();
   root.appendChild(rail.el);
   await Promise.all([store.loadPosters(), catalog.loadSavedRows()]);

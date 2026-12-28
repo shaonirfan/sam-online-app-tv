@@ -8,6 +8,9 @@ import { MkvSubtitles, bestTrack, openMkv } from '../src/mkv.js';
 import * as online from '../src/opensubtitles.js';
 import * as phone from '../src/phone.js';
 import { ExplainSession, hasKey, sourceFile, sourceMkv, sourceText } from '../src/explain.js';
+import * as natural from '../src/natural.js';
+import { sourceFor } from '../src/servers.js';
+import { allowed } from './natural.js';
 import { keyDialog } from './geminikey.js';
 import { qrCanvas } from './qr.js';
 import { sameOn, siblingsPlan, versionsOf } from '../src/catalog.js';
@@ -24,6 +27,7 @@ const quiet = (fn) => { try { return fn(); } catch (e) { return undefined; } };
 export const lastError = { text: '', subs: '', seek: '' }; // shown under Settings > About this TV
 
 export function explainError(code) {
+  if (/^NATURAL /.test(code)) return code.slice(8);
   if (/CONNECTION|NETWORK|TIMEOUT/i.test(code)) return "Can't reach the server. Check your SAM Online connection.";
   if (/NO_SUCH_FILE|INVALID_URI|NOT_FOUND/i.test(code)) return 'This file is no longer available on the server.';
   if (/DID_NOT_START/.test(code)) return "This video didn't start.";
@@ -47,6 +51,8 @@ export class PlayerScreen {
   }
 
   get item() { return this.queue[this.index]; }
+  /** Where the video really comes from: for Natural BD the link of the server in use. */
+  get address() { return this.srcs && this.srcs.length ? this.srcs[this.src].url : this.item.url; }
 
   build() {
     this.top = h('div', 'ptop');
@@ -114,7 +120,7 @@ export class PlayerScreen {
     if (this.sub.kind === 'emb') this.pick({ kind: 'off' });
     this.useOwn(this.mkv, Math.max(0, list.map((t) => t.index).indexOf(cur)));
     this.setBuffering(true);
-    this.backend.open(this.item.url, ms);
+    this.backend.open(this.address, ms);
     lastError.seek = 'own reader';
     return true;
   }
@@ -129,7 +135,8 @@ export class PlayerScreen {
   }
 
   // ---------------------------------------------------------------- loading
-  async load(index, start) {
+  /** again: the same video from Natural BD's server number [again]. */
+  async load(index, start, again) {
     this.save();
     const gen = (this.gen = (this.gen || 0) + 1);
     this.index = index; this.ready = false; this.ended = false; this.error = null;
@@ -146,12 +153,25 @@ export class PlayerScreen {
       clearTimeout(this.noteTimer);
       this.noteTimer = setTimeout(() => this.note.classList.remove('show'), 4000);
     }
-    const url = this.item.url;
+    const key = this.item.url;
     this.watch = null;
     this.useOwn(null);
     this.copies = this.findCopies();
+    this.lookFurther(gen);
+    this.wantStart = start || 0;
+    if (again == null) { this.srcs = []; this.src = 0; this.tried = 0; }
+    if (natural.isNatural(key) && again == null) {
+      this.openedAt = 0;
+      let l;
+      try { l = await natural.streams(key); } catch (e) { if (gen === this.gen && !this.dead) this.giveUp('NATURAL ' + e.message); return; }
+      if (gen !== this.gen || this.dead) return;
+      this.srcs = l;
+      this.src = Math.max(0, l.map((s) => s.source).indexOf(this.source));
+      this.paint();
+    } else if (again != null) this.src = again;
+    const own = this.srcs[this.src], url = this.address;
     // Before starting in the middle, make sure the TV can jump in this file at all.
-    this.header = /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url) ? Promise.resolve(null) : openMkv(url);
+    this.header = (own ? !own.mkv : /\.(mp4|m4v|avi|mov|ts|wmv|flv)$/i.test(url)) ? Promise.resolve(null) : openMkv(url);
     this.header.catch(() => {});
     if (start > 0) {
       const f = await Promise.race([this.header.catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]);
@@ -164,7 +184,7 @@ export class PlayerScreen {
     // Subtitles load alongside the video: a slow folder never delays the start.
     this.inside = undefined;
     this.readInside(url, gen);
-    const [saved, folder, sent] = await Promise.all([online.cachedOnline(url), findSubtitles(url), phone.cachedPhone(url)]);
+    const [saved, folder, sent] = await Promise.all([online.cachedOnline(key), own ? this.siteSubs(own) : findSubtitles(key), phone.cachedPhone(key)]);
     if (gen !== this.gen || this.dead) return;
     this.folderSubs = folder;
     if (saved) this.setOnline(saved);
@@ -174,6 +194,19 @@ export class PlayerScreen {
     this.explain.open(this.item);
   }
 
+  /** Is the title on Natural BD too? Then it joins the server menu. */
+  lookFurther(gen) {
+    const folder = this.item.parentUrl || this.item.url.replace(/[^/]*$/, ''), s = sourceFor(folder);
+    natural.find(decode(lastSegment(folder)), !!(s && s.isSeries)).then((there) => { if (there && gen === this.gen && !this.dead) { this.copies = this.findCopies(); this.paint(); } });
+  }
+  /** The subtitle files Natural BD has for this video. */
+  async siteSubs(own) {
+    const l = await Promise.all(own.subs.slice(0, 8).map(async (s) => {
+      const text = await natural.siteText(s.url).catch(() => ''), cues = /-->|Dialogue:/.test(text) ? parseSubtitle(text) : null;
+      return cues && cues.length ? { url: s.url, text, cues, lang: String(s.lang).slice(0, 2).toLowerCase(), label: s.label } : null;
+    }));
+    return l.filter(Boolean);
+  }
   /** Subtitle tracks inside the file. MKVs are read by the app itself; other files rely on AVPlay's list. */
   async readInside(url, gen) {
     let f = null;
@@ -229,6 +262,13 @@ export class PlayerScreen {
   hideUpNext() { clearInterval(this.countdown); this.upRow = null; this.upnext.classList.remove('show'); }
 
   onError(code) {
+    // One of Natural BD's servers is down: the next one may have it.
+    if (this.srcs && this.srcs.length > 1 && ++this.tried < this.srcs.length) {
+      const n = (this.src + 1) % this.srcs.length;
+      toast('That server failed. Trying ' + this.srcs[n].label, 3500);
+      this.openSource(n);
+      return;
+    }
     // Before giving up on an MKV the TV's player refuses, try the app's own reader once.
     if (this.fallback !== this.gen && !(this.backend instanceof MseBackend)) {
       const gen = this.fallback = this.gen, at = this.ready ? this.lastPos || 0 : this.wantStart || 0;
@@ -240,6 +280,15 @@ export class PlayerScreen {
       });
       return;
     }
+    this.giveUp(code);
+  }
+  openSource(n) {
+    const at = this.ready ? this.position() : this.wantStart || 0;
+    this.save();
+    this.ready = false;
+    this.load(this.index, at, n);
+  }
+  giveUp(code) {
     lastError.text = code + ' · ' + this.item.url.replace(/^.*\//, '');
     this.error = code;
     this.setBuffering(false);
@@ -247,7 +296,7 @@ export class PlayerScreen {
     this.cues = null; this.drawSub(''); this.closeStream(); this.drawPicture(null);
     this.failRow = new Row({ key: 'f', cls: 'buttons', pad: 0 });
     const at = this.ready ? this.lastPos || 0 : this.wantStart || 0;
-    this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), this.copies && this.copies.length > 1 ? button('Other server', 'server', () => this.serverMenu()) : null, button('Back', 'prev', () => this.exit())].filter(Boolean));
+    this.failRow.set([button('Try again', 'refresh', () => this.load(this.index, at), true), this.servers().length > 1 ? button('Other server', 'server', () => this.serverMenu()) : null, button('Back', 'prev', () => this.exit())].filter(Boolean));
     this.fail.textContent = '';
     [h('h2', '', 'Playback problem'), h('p', '', explainError(code)), this.failRow.el].forEach((e) => this.fail.appendChild(e));
     this.fail.className = 'pfail show';
@@ -334,8 +383,8 @@ export class PlayerScreen {
     const d = this.dur || 0, to = Math.max(0, d > 0 ? Math.min(ms, d - 1000) : ms);
     if (this.mkv && !this.mkv.indexed && !(this.backend instanceof MseBackend)) {
       if (!this.ownReaderAt(to)) {
-        toast("This copy can't be fast-forwarded: the file has no index." + (this.copies.length > 1 ? ' Try the other server.' : ''), 5000);
-        if (this.copies.length > 1) this.serverMenu();
+        toast("This copy can't be fast-forwarded: the file has no index." + (this.servers().length > 1 ? ' Try the other server.' : ''), 5000);
+        if (this.servers().length > 1) this.serverMenu();
         return;
       }
       this.pending = { to, at: Date.now() };
@@ -370,7 +419,7 @@ export class PlayerScreen {
     main.id = 'main';
     list.push(main, b('forward', '10', () => this.seek(this.position() + 10000)));
     if (this.index < this.queue.length - 1) list.push(b('next', 'Next Episode', () => this.next()));
-    const s = b('cc', 'Subtitles', () => this.subtitleMenu()), sv = this.copies && this.copies.length > 1 ? b('server', 'Server', () => this.serverMenu()) : null;
+    const s = b('cc', 'Subtitles', () => this.subtitleMenu()), sv = this.servers().length > 1 ? b('server', 'Server', () => this.serverMenu()) : null;
     (sv || s).el.classList.add('push');
     if (sv) list.push(sv);
     list.push(s, b('audio', 'Audio', () => this.audioMenu()));
@@ -425,7 +474,7 @@ export class PlayerScreen {
   }
   explainSources(busy) {
     const shown = this.sub, moved = (same) => () => (same(this.sub) ? this.offset : 0), files = this.folderSubs.filter((f) => f.lang === 'en').concat(this.folderSubs.filter((f) => f.lang === 'und')), list = [];
-    const file = (f) => sourceFile(f.url, moved((s) => s.src === f)), ph = this.phoneSub, on = this.onlineSub, header = this.header;
+    const file = (f) => f.text ? sourceText(f.text, moved((s) => s.src === f)) : sourceFile(f.url, moved((s) => s.src === f)), ph = this.phoneSub, on = this.onlineSub, header = this.header;
     const phoned = ph && sourceText(ph.text, () => ph.offset || 0), online1 = on && sourceText(on.text, () => on.offset || 0);
     // What is on screen comes first.
     if (shown.kind === 'online' && online1) list.push(online1);
@@ -445,9 +494,15 @@ export class PlayerScreen {
     const it = this.item, folder = it.parentUrl || it.url.replace(/[^/]*$/, '');
     try { return versionsOf(folder, decode(lastSegment(folder))); } catch (e) { return []; }
   }
+  /** Everything the server button offers: other copies of the title, and Natural BD's own servers. */
+  servers() {
+    const own = this.srcs || [], here = (x) => this.item.url.indexOf(x.url) === 0;
+    return (this.copies || []).filter((x) => !own.length || !here(x)).map((x) => ({ label: x.label, selected: here(x), go: () => this.switchTo(x) }))
+      .concat(own.map((s, i) => ({ label: ['Natural BD', s.label, s.quality].filter(Boolean).join(' · '), selected: i === this.src, go: () => { this.source = s.source; this.tried = 0; this.openSource(i); } })));
+  }
   serverMenu() {
-    const v = this.copies, now = v.map((x) => this.item.url.indexOf(x.url) === 0).indexOf(true);
-    listDialog('Server', v.map((x, i) => ({ label: x.label, selected: i === now })), (i) => { if (i !== now) this.switchTo(v[i]); });
+    const l = this.servers();
+    listDialog('Server', l, (i) => { if (!l[i].selected || this.error) l[i].go(); });
   }
   async switchTo(v) {
     const gen = this.gen, pos = this.ready ? this.position() : this.lastPos || 0;
@@ -455,10 +510,13 @@ export class PlayerScreen {
     try {
       const r = await sameOn(v, this.item, this.index);
       if (gen !== this.gen || this.dead) return;
-      this.save();
-      this.ready = false; // the old copy's position is saved; the new one starts there
-      this.queue = r.queue;
-      this.load(r.index, pos);
+      await allowed(r.queue[r.index].url, () => {
+        if (gen !== this.gen || this.dead) return;
+        this.save();
+        this.ready = false; // the old copy's position is saved; the new one starts there
+        this.queue = r.queue;
+        this.load(r.index, pos);
+      });
     } catch (e) { if (!this.dead) toast(e.message || "Couldn't open it from " + v.server, 4000); }
   }
 

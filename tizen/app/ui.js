@@ -12,6 +12,9 @@ export function h(tag, cls, kids) {
 
 // Material icons (Apache 2.0)
 const ICONS = {
+  tv: 'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
+  star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
+  movie: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
   play: 'M8 5v14l11-7z', pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z', next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z', prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
   replay: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
   forward: 'M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z',
@@ -274,6 +277,13 @@ export class Grid {
     if (had && items.length) this.focus();
   }
   refresh() { this.set(this.items, this.cur); }
+  /** More at the end; what is shown stays as it is. */
+  append(items) {
+    const o = this.opt;
+    this.items = this.items.concat(items);
+    this.el.style.height = Math.ceil(this.items.length / o.cols) * (o.h + o.gapY) - o.gapY + (o.tail || 0) + 'px';
+    this.update(this.top, this.view);
+  }
   drop(i) { const c = this.cells[i]; if (c) { this.el.removeChild(c.el); delete this.cells[i]; } }
   cell(i) {
     if (this.cells[i]) return this.cells[i];

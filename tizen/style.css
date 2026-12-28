@@ -166,6 +166,16 @@ canvas { display: block; }
 .switch i { display: block; width: 44px; height: 44px; border-radius: 22px; background: #B3B3BD; }
 .switch.on { background: #E50914; } .switch.on i { background: #fff; margin-left: 44px; }
 
+/* Natural BD + live TV */
+.center .mid { display: flex; justify-content: center; }
+.ncode { margin: 26px 0 !important; color: #F5F5F7 !important; font-size: 72px !important; line-height: 84px !important; font-weight: 700; letter-spacing: 14px; }
+.chan { display: flex; align-items: center; height: 136px; padding: 0 24px 0 18px; border-radius: 18px; background: #16161D; transition: transform .14s ease-out; }
+.chan img { flex: none; width: 100px; height: 100px; border-radius: 12px; object-fit: contain; } .cmid { flex: 1; min-width: 0; margin: 0 20px; }
+.cname { font-size: 32px; line-height: 42px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cnow { font-size: 26px; line-height: 36px; color: #9A9AA5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chan .strip { margin-top: 8px; height: 6px; } .cno { flex: none; min-width: 44px; text-align: right; font-size: 28px; color: #7D7D88; } .cno .icon { display: block; margin: 0 0 6px auto; width: 28px; color: #FBBF24; }
+.chan.focus { background: #fff; color: #000; transform: scale(1.04); z-index: 5; } .chan.focus .cnow, .chan.focus .cno { color: #44444c; } .chan.focus .strip { background: rgba(0,0,0,.2); } .chan.focus .cno .icon { color: #B45309; }
+.chanrow { margin-top: 28px; overflow: hidden; } .chanrow .track { padding: 20px 96px; } .chanrow .chan { flex: none; width: 512px; margin-right: 24px; } .results .chanrow { margin-top: 8px; } .results .chanrow .track { padding: 14px 32px; } .results .chanrow .chan { width: 460px; }
+
 /* states */
 .center { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #B3B3BD; font-size: 36px; }
 .center h2 { color: #F5F5F7; font-size: 48px; }
@@ -236,3 +246,15 @@ canvas { display: block; }
 .pfail { display: none; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0,0,0,.9); flex-direction: column; align-items: center; justify-content: center; }
 .pfail.show { display: flex; } .pfail h2 { font-size: 48px; font-weight: 600; } .pfail p { margin: 20px 0 48px; font-size: 36px; color: #B3B3BD; }
 .pfail .buttons { width: auto; }
+
+/* watching a channel */
+.lbanner { position: absolute; left: 96px; right: 96px; bottom: 54px; min-height: 204px; padding: 28px 36px; border-radius: 28px; background: rgba(16,16,22,.93); display: flex; align-items: center; opacity: 0; transition: opacity .18s; } .lbanner.show { opacity: 1; }
+.lno { flex: none; min-width: 110px; font-size: 64px; line-height: 76px; font-weight: 700; } .lbanner img { flex: none; width: 140px; height: 140px; border-radius: 16px; object-fit: contain; }
+.lmid { flex: 1; min-width: 0; margin: 0 40px; } .lname { display: flex; align-items: center; font-size: 46px; line-height: 58px; font-weight: 700; } .lname .icon { margin-left: 18px; color: #FBBF24; } .lnow { font-size: 34px; line-height: 46px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lmid .strip { margin: 8px 0; max-width: 900px; } .lnext { font-size: 28px; line-height: 38px; color: #B3B3BD; white-space: pre; overflow: hidden; text-overflow: ellipsis; } .lhint { flex: none; font-size: 26px; line-height: 44px; color: #9A9AA5; }
+.lmenu { position: absolute; left: 96px; right: 96px; bottom: 286px; opacity: 0; transition: opacity .18s; } .lmenu.show { opacity: 1; } .lmenu .pbuttons { padding: 10px 0; } .lmenu .cbtn:not(.focus) { background: rgba(16,16,22,.93); }
+.lside { position: absolute; left: 0; top: 0; width: 796px; height: 1080px; padding: 48px 48px 0; background: rgba(11,11,15,.94); transform: translateX(-800px); transition: transform .2s ease-out; } .lside.show { transform: none; }
+.lhead { display: flex; align-items: center; justify-content: space-between; height: 72px; padding: 0 8px; font-size: 40px; font-weight: 700; } .lhead i { font-style: normal; font-size: 30px; color: #B3B3BD; } .lhead i.off { opacity: .2; }
+.lstack { position: absolute; left: 48px; top: 144px; width: 720px; height: 936px; } .lstack .content { padding: 8px 0 40px; }
+.lside .chan { height: 104px; background: none; } .lside .chan img { width: 76px; height: 76px; } .lside .chan.focus { background: #fff; transform: none; }
+.ldigits { position: absolute; right: 96px; top: 54px; padding: 18px 36px; border-radius: 20px; background: rgba(16,16,22,.93); opacity: 0; transition: opacity .15s; text-align: right; font-size: 34px; } .ldigits.show { opacity: 1; } .ldigits b { display: block; font-size: 84px; line-height: 96px; }

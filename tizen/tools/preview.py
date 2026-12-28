@@ -19,6 +19,7 @@ subprocess.run([sys.executable, HERE / "../../tools/make_fakeflix.py", str(FLIX)
 # Enough extra titles for full rows and long grids, then real pictures and a real video.
 rnd = random.Random(3)
 A, B = "Silent Crimson Last Hidden Golden Broken Electric Paper Midnight Frozen Lost Scarlet".split(), "Harbor Kingdom River Signal Garden Empire Voyage Letter Horizon Station Machine Winter".split()
+d = FLIX / "DHAKA-FLIX-7/English Movies/(2024) 1080p/Natural Title 24 (2024)"; d.mkdir(parents=True); (d / "Natural.Title.24.2024.1080p.mp4").write_bytes(b"x")  # Natural BD has it too
 for i in range(130):
     y = rnd.choice([2023, 2024]); t = f"{A[i % 12]} {B[(i * 5 + i // 12) % 12]} ({y})"
     d = FLIX / "DHAKA-FLIX-7/English Movies" / f"({y}) 1080p" / t; d.mkdir(parents=True, exist_ok=True)
@@ -74,8 +75,16 @@ mock = subprocess.Popen([sys.executable, HERE / "../../tools/mock_opensubtitles.
 
 base = f"http://127.0.0.1:{PORT}"
 sys.path.insert(0, str(HERE)); import fake_ntfy; NTFY, topics = fake_ntfy.serve(); hub = f"http://127.0.0.1:{NTFY}"
+NAT, HELP = 8788, 8789; clip = FLIX.parent / "clip.mp4"; subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=640x360:r=24:d=60", "-f", "lavfi", "-i", "sine=d=60", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", clip], check=True)
+pieces = [FLIX.parent / f"p{i}.ts" for i in range(3)]
+for f in pieces: subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=25:d=2", "-f", "lavfi", "-i", "sine=f=400:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts", f], check=True)
+nat = subprocess.Popen([sys.executable, HERE / "../../tools/mock_natural.py", str(NAT), str(clip), *map(str, pieces)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); NB = f"http://127.0.0.1:{NAT}"
+import shutil, urllib.request; natural = lambda p: json.load(urllib.request.urlopen(NB + p))
+# The helper that runs beside the app on the TV; NODE=... to use an old version, as on a TV.
+shutil.copy(HERE.parent / "build/service/service.js", FLIX.parent / "service.cjs"); helper = lambda: subprocess.Popen([os.environ.get("NODE", "node"), FLIX.parent / "service.cjs"], env=dict(os.environ, SAM_SERVICE_TEST=json.dumps({"port": HELP, "site": NB, "pass": NB + "/pass"})))
+aide = helper()
 GEM = 8787; gem = subprocess.Popen([sys.executable, HERE / "../../tools/mock_gemini.py", str(GEM), str(FLIX)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-PREVIEW = {"gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}, "phone": {"server": hub, "page": hub + "/"}, "categories": [
+PREVIEW = {"natural": {"helper": f"http://127.0.0.1:{HELP}", "site": NB}, "gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retryWait": 200}, "phone": {"server": hub, "page": hub + "/"}, "categories": [
     {"id": "english", "name": "English Movies", "url": base + "/DHAKA-FLIX-7/English%20Movies/"},
     {"id": "series", "name": "TV & Web Series", "url": base + "/DHAKA-FLIX-12/TV-WEB-Series/", "isSeries": True},
     {"id": "anime", "name": "Anime & Cartoon", "url": base + "/DHAKA-FLIX-10/Anime%20%26%20Cartoon%20TV%20Series/", "isSeries": True},
@@ -84,7 +93,7 @@ PREVIEW = {"gemini": {"base": f"http://127.0.0.1:{GEM}", "rateWait": 1500, "retr
     "os": {"key": "testkey123", "base": f"http://127.0.0.1:{OS}/api/v1"}}
 if os.environ.get("SERVE_ONLY"):  # keep the fake servers up for another browser
     print(json.dumps(PREVIEW), flush=True); mock.wait()
-KEY = {"back": 10009, "ok": 13, "left": 37, "up": 38, "right": 39, "down": 40, "play": 415, "pp": 10252, "pause": 19, "ff": 417, "cc": 10221}
+KEY = {"chup": 427, "chdown": 428, "prech": 10190, **{str(i): 48 + i for i in range(10)}, "back": 10009, "ok": 13, "left": 37, "up": 38, "right": 39, "down": 40, "play": 415, "pp": 10252, "pause": 19, "ff": 417, "cc": 10221}
 fails = []
 def check(name, ok, extra=""):
     print(("ok   " if ok else "FAIL ") + name, extra if not ok else "")
@@ -102,6 +111,14 @@ try:
                 c = KEY[n]
                 page.evaluate("c=>{for(const t of ['keydown','keyup']){const e=new Event(t,{bubbles:true,cancelable:true});e.keyCode=c;(document.activeElement||document.body).dispatchEvent(e)}}", c)
                 page.wait_for_timeout(wait)
+        def menu(name):
+            for _ in range(12):
+                if page.evaluate("!!document.querySelector('.rail.open')"): break
+                key("left")
+            for k in ("up",) * 7 + ("down",) * 7:
+                if name in focus(): break
+                key(k, wait=120)
+            key("ok"); page.wait_for_timeout(500)
         def shot(n): page.wait_for_timeout(500); page.screenshot(path=str(OUT / f"{n}.png"))
         def focus(): return page.evaluate("[...document.querySelectorAll('.focus')].filter(e=>e.offsetParent&&!e.closest('.overlay:not(.show)')).map(e=>e.textContent.trim().slice(0,60)).join('|')")
         def text(sel): return page.evaluate("s=>[...document.querySelectorAll(s)].filter(e=>e.offsetParent).map(e=>e.textContent.trim()).join('|')", sel)
@@ -110,11 +127,11 @@ try:
 
         page.goto(app); wait("document.querySelectorAll('.home .card').length>12"); page.wait_for_timeout(1500)
         check("home starts on Play", focus() == "Play", focus()); shot("01-home")
-        key("down"); check("down goes to first row", "focus" in page.evaluate("document.querySelector('.home .posters:not([style*=none]) .card').className")); key("right", "right"); shot("02-row")
+        wait("document.querySelector('.home .chan')"); key("down"); check("down goes to first row", "One Sports" in focus(), focus()); key("down"); check("then to the posters", "focus" in page.evaluate("document.querySelector('.home .posters:not([style*=none]) .card').className")); key("right", "right"); shot("02-row")
         key("right", "right", "right", "right", "right", wait=120); shot("03-row-scrolled")
         key("back"); check("back returns to hero", focus() in ("Play", "More Info"), focus())
         key("left"); check("left opens the menu", "Home" in focus(), focus()); shot("04-menu")
-        key("down", "ok"); page.wait_for_timeout(400); check("categories", "Categories" in text(".pagetitle") and "English" in focus(), focus()); shot("05-categories")
+        menu("Categories"); check("categories", "Categories" in text(".pagetitle") and "English" in focus(), focus()); shot("05-categories")
         key("ok"); page.wait_for_timeout(700); check("folder grid", "(2024)" in focus() or "2024" in text(".pagetitle") or "titles" in text(".pagetitle"), focus()); shot("06-years")
         key("ok"); page.wait_for_timeout(900); key("down", "down", "down", wait=200); shot("07-grid")
         cells = page.evaluate("[...document.querySelectorAll('.screen')].pop().querySelectorAll('.card').length"); check("grid is virtualised", 10 <= cells <= 30, cells)
@@ -153,7 +170,7 @@ try:
             if stackless := page.evaluate("getComputedStyle(document.querySelector('.home')).display!=='none'"): break
             key("back")
         check("back reaches home", bool(stackless)); page.wait_for_timeout(700); check("continue watching row", "Continue Watching" in text(".rowtitle")); key("down"); shot("16-continue")
-        key("back", "left", "up", "ok"); page.wait_for_timeout(500); shot("17-search-empty")
+        key("back"); menu("Search"); shot("17-search-empty")
         for ch in "friends":
             page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
         page.wait_for_timeout(300); wait("document.querySelectorAll('.results .card').length>1", 90000); shot("18-search")
@@ -175,11 +192,11 @@ try:
         key("left"); 
         while "My List" not in focus(): key("down")
         key("ok"); page.wait_for_timeout(500); check("my list kept after restart", "1 titles" in text(".pagetitle"), text(".pagetitle"))
-        key("left", "up", "up", "up", "ok")
+        menu("Search")
         for ch in "dune": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
         wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(400); key("right", "right", "right", "right", "right", "right", "play"); 
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(900); check("folder subtitles on", "Subtitle line" in text(".subs"), text(".subs")); shot("23-subs")
-        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); key("left", "up", "up", "ok")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); menu("Search")
         for ch in "embedded": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
         wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(500); key("right", "right", "right", "right", "right", "right", "play")
         wait("document.querySelector('video')&&document.querySelector('video').currentTime>1"); page.wait_for_timeout(1200); check("subtitles inside the MKV on by themselves", "Inside line" in text(".subs"), text(".subs"))
@@ -248,7 +265,7 @@ try:
         key("cc"); page.wait_for_timeout(300); key("up", "ok"); page.wait_for_timeout(1500); check("no index: other track too, no false message", "Inside line" in text(".subs") and "Picture" not in page.evaluate("document.getElementById('toast').textContent"), text(".subs"))
         # Same film on the other server, an MKV without an index: switch while playing, then jump around.
         while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
-        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); key("left", "up", "up", "ok")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); menu("Search")
         for ch in "dune": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
         wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(600)
         check("common film once in search", page.evaluate("document.querySelectorAll('.results .card').length") == 1 and "2 servers" in text(".results .caption"), text(".results .caption")); shot("28-one-result")
@@ -267,18 +284,56 @@ try:
         page.wait_for_timeout(5000); c3 = frame(); check("forward again", c3[0] > b2[0] + 130 and not c3[1], (b2, c3))
         for _ in range(20): key("left", wait=50)
         page.wait_for_timeout(5000); d3 = frame(); check("and back", d3[0] < c3[0] - 150 and not d3[1], (c3, d3)); page.wait_for_timeout(3000); e3 = frame(); check("keeps playing smoothly", 2.4 < e3[0] - d3[0] < 3.8 and abs(e3[6] - 600) < 1, (d3, e3))
+        # Natural BD: the page of titles, signing in with a code, its servers and subtitles
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); page.wait_for_timeout(1200); check("Natural BD and live sport on the first page", "New Movies on Natural BD" in text(".rowtitle") and "Live TV" in text(".rowtitle"), text(".rowtitle"))
+        menu("Natural BD"); wait("/152 titles/.test(document.body.innerText)"); shot("50-natural"); check("filters", "Genre: All|Year: All|Language: All" in text(".chips .chip"), text(".chips .chip"))
+        key("down"); [key("down", wait=140) for _ in range(30)]; page.wait_for_timeout(600); check("goes on while going down", "Natural Title 149" in focus() or "Natural Title 14" in focus(), focus()); check("and stays light", page.evaluate("[...document.querySelectorAll('.screen')].filter(e=>e.offsetParent).pop().querySelectorAll('.card').length") <= 30); key("back"); check("back returns to the filters", focus() == "Movies", focus())
+        key("right", "ok"); page.wait_for_timeout(700); check("series", "Series on Natural BD" in text(".pagetitle") and "Natural Show" in text(".name"), text(".pagetitle") + text(".name")); key("left", "ok"); page.wait_for_timeout(700)
+        key("down", "right", "ok"); page.wait_for_timeout(900); shot("51-title"); check("a film of Natural BD", focus() == "Play" and "Part 2: The Test/Return" in text(".big"), focus() + text(".big"))
+        key("ok"); page.wait_for_timeout(1500); shot("52-signin"); check("asks to sign in with the phone", "482913" in text(".ncode") and "never comes to the TV" in text(".dialog"), text(".dialog")); check("the code can be scanned", qr("52-signin.png") == NB + "/link?code=482913", qr("52-signin.png"))
+        natural("/approve"); wait("document.documentElement.classList.contains('playing')", 12000); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1", 15000); page.wait_for_timeout(500); src = lambda: page.evaluate("document.querySelector('video').src"); check("plays then, from the second server when the first fails", "ebox-m2" in src(), src())
+        check("its subtitle is on", "kicked the bucket" in text(".subs") or "close call" in text(".subs"), text(".subs")); shot("53-natural-player")
+        key("cc"); page.wait_for_timeout(300); check("subtitles of the site", "Bangla (auto-translated)" in text(".opt"), text(".opt")); key("back"); key("right", "right"); check("server button", "Server" in focus(), focus()); key("ok"); page.wait_for_timeout(300); shot("54-servers"); key("down", "ok"); page.wait_for_timeout(2500); check("another server, same place", "ICCFTP-m2" in src() and page.evaluate("document.querySelector('video').currentTime") > 1.5, src())
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        key("back"); menu("Search")
+        for ch in "natural": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        page.wait_for_timeout(1500); check("search finds its titles", "Natural Title 0" in text(".results .name") and "TV Shows (1)" in text(".results .chip") and "Natural Title 24" in text(".results .name"), text(".results .name")[:200]); shot("55-search"); 
+        for ch in " title 24": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        page.wait_for_timeout(1500); check("a title on both once", "Natural Title 24" in text(".results .name") and "2 servers" in text(".results .caption").split("|")[0], text(".results .name") + text(".results .caption")); key("right", "right", "right", "right", "right", "right", "ok"); page.wait_for_timeout(1200); check("Natural BD among the copies", "Natural BD" in text(".copies .chip"), text(".copies .chip")); shot("56-copies"); key("back")
+        # Live TV, with the remote only
+        menu("Live TV"); page.wait_for_timeout(500); shot("57-live"); check("starts on the first channel", "One Sports" in focus() and "Test Match" in focus() and "4 channels" in text(".pagetitle"), focus())
+        key("up", "right"); key("ok"); page.wait_for_timeout(300); check("groups", "1 channel" in text(".pagetitle"), text(".pagetitle")); key("left", "ok"); page.wait_for_timeout(200); key("down"); key("ok"); live = lambda: page.evaluate("(document.querySelector('video')||{}).src||''"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1", 20000); check("a channel plays", "OneHD" in live(), live()); shot("58-banner"); check("the banner says what is on", "One Sports" in text(".lbanner.show") and "Until" in text(".lnext") and "News Hour" in text(".lnext"), text(".lbanner"))
+        key("up"); check("up: the next channel's name at once", "Channel Two" in text(".lbanner.show .lname"), text(".lbanner")); page.wait_for_timeout(2500); check("and its picture", "Two" in live(), live())
+        key("chup", wait=80); key("chup", wait=80); key("chup", wait=80); check("quick presses run through the names", "One Sports" in text(".lname"), text(".lname")); page.wait_for_timeout(2500); check("only the last one is opened", "OneHD" in live(), live())
+        key("prech"); page.wait_for_timeout(1800); check("previous channel key", "Two" in live(), live())
+        key("3"); page.wait_for_timeout(200); shot("59-number"); check("number", "Three News" in text(".ldigits.show"), text(".ldigits")); page.wait_for_timeout(3500); check("goes to that number", "Three" in live(), live())
+        page.wait_for_timeout(2500); key("ok"); page.wait_for_timeout(500); shot("60-list"); check("OK: the list, at this channel", "Three News" in focus() and "All channels" in text(".lhead"), focus() + text(".lhead")); key("right", "right"); check("right: the next group", "Bangla" in text(".lhead") and "Channel Two" in focus(), text(".lhead") + focus()); key("ok"); page.wait_for_timeout(2000); check("chosen from the list", "Two" in live() and text(".lside.show") == "", live())
+        key("right"); page.wait_for_timeout(300); shot("61-options"); check("right: the options", "Pause" in focus() and "Add to My channels" in text(".lmenu"), focus()); key("right", "ok"); page.wait_for_timeout(300); check("kept as a favourite", "Remove from" in focus(), focus()); key("back")
+        t = natural("/state")["token"]; natural("/expire"); wait_for(lambda: natural("/state")["token"] > t, 45000); page.wait_for_timeout(7000); a = {page.evaluate("document.querySelector('video').currentTime") for _ in range(8) if not page.wait_for_timeout(300)}; check("a link that ran out is replaced by itself", natural("/state")["token"] > t and not text(".pfail.show") and len(a) > 2, (t, natural("/state")["token"], a, text(".pfail")))
+        key("4"); page.wait_for_timeout(3500); check("off the air: says so, with a way on", "off the air" in text(".pfail.show") and focus() == "Try again", text(".pfail") + focus()); shot("62-off"); key("up"); page.wait_for_timeout(2500); check("up still goes on", "OneHD" in live() and not text(".pfail.show"), live())
+        page.wait_for_timeout(5500)
+        while page.evaluate("document.documentElement.classList.contains('playing')"): key("back")
+        page.wait_for_timeout(500); check("My channels first now", text(".chips .chip").startswith("My channels"), text(".chips .chip")); check("not in Continue Watching", "/live/" not in page.evaluate("localStorage.getItem('progress')||JSON.stringify(Object.keys(localStorage).filter(k=>/progress/.test(k)).map(k=>localStorage.getItem(k)))"))
+        aide.terminate(); aide.wait(); menu("Settings"); wait_for(lambda: "answering" in text(".ssub"), 25000); check("says when the helper is gone", "answering" in text(".ssub"), text(".ssub")[-400:]); aide = helper(); page.wait_for_timeout(900); 
+        while "Natural BD account" not in focus(): key("down")
+        shot("63-settings"); key("ok"); page.wait_for_timeout(1200); check("the account", "Signed in as Test Person" in text(".ssub"), text(".ssub")); menu("Home"); check("favourite on the first page", wait_for(lambda: "Channel Two" in text(".home .chan"), 20000), text(".home .chan")); [key("down") for _ in range(3)]; shot("64-home-live")
+        page.reload(); wait("document.querySelectorAll('.home .card').length>12"); menu("Search")
+        for ch in "embedded": page.evaluate("c=>{const e=new Event('keydown',{bubbles:true});e.keyCode=c;document.body.dispatchEvent(e)}", ord(ch.upper()))
+        wait("document.querySelector('.results .card')", 90000); page.wait_for_timeout(600); key("right", "right", "right", "right", "right", "right", "play"); wait("document.querySelector('video')&&document.querySelector('video').currentTime>1")
         # Server gone for one file: a clear message instead of a black screen.
         page.evaluate("document.querySelector('video').src='http://127.0.0.1:9/x.mp4'"); page.wait_for_timeout(700); check("error screen", "Playback problem" in text(".pfail"), text(".pfail")); shot("24-error")
         key("back", "back", "back")
         # All servers unreachable on a fresh TV: one retry screen, however often it's pressed.
         page.add_init_script("SAM_PREVIEW.categories.forEach(c=>{c.url=c.url.replace(/:\\d+/,':9');if(c.roots)c.roots=[c.url]});indexedDB.deleteDatabase('samonline');localStorage.clear()")
+        page.reload(); check("Natural BD alone keeps the first page going", wait_for(lambda: "New Movies on Natural BD" in text(".rowtitle")) and not text(".center.error")); page.add_init_script("SAM_PREVIEW.natural.helper='http://127.0.0.1:9'")
         page.reload(); wait("document.querySelector('.center.error')", 15000); key("ok", "ok", wait=1500)
         check("one retry screen", page.evaluate("document.querySelectorAll('.center.error').length") == 1 and focus() == "Try again", focus()); shot("25-offline")
         # Samsung path: AVPlay draws on a plane *behind* the page, so every pixel over the video must be see-through.
         tv = ctx.new_page(); tv.on("pageerror", lambda e: errors.append(str(e)))
         tv.add_init_script("window.SAM_PREVIEW=" + json.dumps(PREVIEW) + """;(()=>{let st='NONE';window.webapis={avplay:{getState:()=>st,open(){st='IDLE'},close(){st='NONE'},stop(){st='IDLE'},
           setListener(){},setDisplayRect(...a){window.rect=a;window.objAtRect=!!document.querySelector('object[type="application/avplayer"]')},setDisplayMethod(){},prepareAsync(ok,bad){setTimeout(()=>{if(window.refuse){bad({name:'PLAYER_ERROR_NOT_SUPPORTED_FILE'});return}st='READY';ok()},50)},
-          play(){st='PLAYING'},pause(){st='PAUSED'},seekTo(t,ok){setTimeout(ok,20)},getCurrentTime:()=>60000,getDuration:()=>5400000,getTotalTrackInfo:()=>[],getCurrentStreamInfo:()=>[],suspend(){},restore(){}}}})()""")
+          play(){st='PLAYING'},pause(){st='PAUSED'},seekTo(t,ok){setTimeout(ok,20)},getCurrentTime:()=>window.at?window.at():60000,getDuration:()=>5400000,getTotalTrackInfo:()=>[],getCurrentStreamInfo:()=>[],suspend(){},restore(){}}}})()""")
         tv.goto(app); tv.wait_for_function("document.querySelectorAll('.home .card').length>12"); tv.wait_for_timeout(1500)
         press = lambda c: tv.evaluate("c=>{for(const t of ['keydown','keyup']){const e=new Event(t,{bubbles:true,cancelable:true});e.keyCode=c;document.body.dispatchEvent(e)}}", c)
         press(13); tv.wait_for_function("document.documentElement.classList.contains('playing')"); tv.wait_for_timeout(6800)
@@ -289,9 +344,17 @@ try:
         check("AVPlay surface exists before it is used", tv.evaluate("window.objAtRect") and tv.evaluate("window.rect.join()") == "0,0,1920,1080")
         press(10009); tv.wait_for_timeout(200); press(10009); tv.wait_for_timeout(600)
         check("page is solid again after the player", tv.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(11, 11, 15)" and not tv.evaluate("!!document.querySelector('object')"))
+        # Live TV through Samsung's player: the page over it stays see-through, a stalled picture is noticed.
+        if tv.evaluate("!!document.querySelector('.dialog')"): press(10009); tv.wait_for_timeout(300)  # the second Back asked about leaving
+        for _ in range(12):
+            if tv.evaluate("!!document.querySelector('.rail.open')"): break
+            press(37); tv.wait_for_timeout(250)
+        press(40); tv.wait_for_timeout(200); press(13); tv.wait_for_function("document.querySelectorAll('.live .chan').length>3"); tv.wait_for_timeout(500); n0 = natural("/state")["token"]; tv.evaluate("window.at=()=>Date.now()%1e6;localStorage.setItem('nbd','{\"session\":\"good\"}')"); press(13)
+        tv.wait_for_function("document.documentElement.classList.contains('playing')"); tv.wait_for_timeout(7500); tv.screenshot(path=str(OUT / "65-live-avplay.png"), omit_background=True); check("live: see-through too", Image.open(OUT / "65-live-avplay.png").convert("RGBA").getchannel("A").getextrema()[1] == 0)
+        n1 = natural("/state")["token"]; tv.evaluate("window.at=()=>5"); tv.wait_for_timeout(13000); check("live: a frozen picture is tuned again", natural("/state")["token"] > n1 > n0, (n0, n1, natural("/state")["token"])); tv.evaluate("window.at=null"); press(10009); tv.wait_for_timeout(300)
         # An MKV the TV's player refuses is played by the app itself.
         tv.reload(); tv.wait_for_function("document.querySelectorAll('.home .card').length>12"); tv.wait_for_timeout(1500); tv.evaluate("window.refuse=true")
-        for c in (37, 38, 38, 13): press(c); tv.wait_for_timeout(260)
+        for c in (37, 38, 38, 38, 38, 13): press(c); tv.wait_for_timeout(260)
         for ch in "dune": press(ord(ch.upper()))
         tv.wait_for_function("document.querySelector('.results .card')", timeout=90000); tv.wait_for_timeout(600)
         for c in (39, 39, 39, 39, 39, 39, 13): press(c); tv.wait_for_timeout(200)
@@ -302,6 +365,10 @@ try:
         except Exception: done = False
         check("a refused MKV still plays", done and not tv.evaluate("!!document.querySelector('.pfail.show')"), tv.evaluate("document.querySelector('.pfail')&&document.querySelector('.pfail').textContent")); tv.close()
         check("no script errors", not errors, errors[:3]); ctx.close()
+except Exception:
+    try: page.screenshot(path=str(OUT / "99-stuck.png")); print("stuck at:", focus(), "|", text(".q"), "|", page.evaluate("document.getElementById('toast').textContent"))
+    except Exception: pass
+    raise
 finally:
-    mock.terminate(); gem.terminate()
+    mock.terminate(); gem.terminate(); nat.terminate(); aide.terminate()
 print(f"\n{len(fails)} failed" if fails else "\nAll checks passed"); sys.exit(1 if fails else 0)

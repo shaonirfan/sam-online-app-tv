@@ -9,6 +9,7 @@ const isTizen = typeof tizen !== 'undefined';
 export const KEYS = {
   37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 10009: 'back', 27: 'back', 8: 'erase', 32: ' ',
   415: 'play', 19: 'pause', 413: 'stop', 412: 'rw', 417: 'ff', 10252: 'playpause', 10232: 'prev', 10233: 'next', 10221: 'caption',
+  427: 'chup', 428: 'chdown', 10190: 'prech', 10073: 'chlist', 458: 'guide', 457: 'info',
   179: 'playpause', // desktop preview
 };
 for (let i = 0; i < 10; i++) { KEYS[48 + i] = String(i); KEYS[96 + i] = String(i); }
@@ -16,7 +17,7 @@ for (let i = 65; i <= 90; i++) KEYS[i] = String.fromCharCode(i + 32);
 
 export function registerKeys() {
   if (!isTizen) return;
-  const want = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', 'MediaTrackPrevious', 'MediaTrackNext', 'Caption', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  const want = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', 'MediaTrackPrevious', 'MediaTrackNext', 'Caption', 'ChannelUp', 'ChannelDown', 'PreviousChannel', 'ChannelList', 'Guide', 'Info', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
   // One by one: a remote without one of these must not lose the others.
   want.forEach((k) => quiet(() => tizen.tvinputdevice.registerKey(k)));
 }

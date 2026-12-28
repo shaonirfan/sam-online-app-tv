@@ -1,8 +1,11 @@
 /** Home, Search, Categories, My List, Settings and the folder / title screens. */
 import { keyDialog } from './geminikey.js';
-import { categories, mergedAt, serverName } from '../src/servers.js';
-import { decode, displayTitle, folderUrl, lastSegment, year } from '../src/names.js';
+import { categories, mergedAt, serverName, sourceFor } from '../src/servers.js';
+import { decode, displayTitle, folderUrl, lastSegment, normalize, titleKey, year } from '../src/names.js';
 import { HttpError, limiter } from '../src/http.js';
+import * as natural from '../src/natural.js';
+import { mergeHits, problem, signIn } from './natural.js';
+import { allChannels, channelCard, isFavourite } from './live.js';
 import * as catalog from '../src/catalog.js';
 import * as scraper from '../src/scraper.js';
 import * as search from '../src/search.js';
@@ -83,14 +86,19 @@ export class HomeScreen {
     this.hero = this.stack.add(new Hero(nav, () => this.setBackdrop(null)));
     this.cont = this.stack.add(new Row({ key: 'continue', cls: 'posters', title: 'Continue Watching', onFocus }));
     this.mylist = this.stack.add(new Row({ key: 'mylist', cls: 'posters', title: 'My List', onFocus }));
+    this.live = this.stack.add(new Row({ key: 'live', cls: 'chanrow', title: 'Live TV', onFocus: () => this.setBackdrop(null) }));
+    this.nbd = [['movie', 'New Movies on Natural BD'], ['series', 'New Series on Natural BD']].map(([kind, title]) => { const row = new Row({ key: 'n' + kind, cls: 'posters', title, onFocus }); return { kind, row }; });
+    [this.live].concat(this.nbd.map((n) => n.row)).forEach((r) => { r.el.style.display = 'none'; });
     const saved = catalog.savedRows();
-    this.rows = categories.map((c) => {
+    this.rows = categories.map((c, i) => {
+      if (i === 1) this.nbd.forEach((n) => this.stack.add(n.row)); // after the first category
       const row = this.stack.add(new Row({ key: c.id, cls: 'posters', title: c.name, onFocus }));
       const r = { cat: c, row, items: saved[c.id] || [], loading: true };
       this.fill(r);
       return r;
     });
     this.library();
+    this.channels();
     this.buildHero();
     this.refresh();
     this.rotate = setInterval(() => {
@@ -129,7 +137,31 @@ export class HomeScreen {
     this.mylist.el.style.display = ml.length ? '' : 'none';
     this.mylist.set(ml.map((it) => cardItem(this.nav, it)));
   }
+  /** The person's own channels, then those with live sport. */
+  channels() {
+    allChannels().then((l) => {
+      const mine = l.channels.filter(isFavourite), list = mine.concat(l.channels.filter((c) => c.sport && mine.indexOf(c) < 0));
+      this.live.el.style.display = list.length ? '' : 'none';
+      this.live.set(list.map((c) => { const go = () => this.nav.watch(c, mine.indexOf(c) >= 0 && mine.length > 1 ? 'My channels' : c.group); return { el: channelCard(c).el, id: c.id, ok: go, play: go }; }));
+      if (this.active) this.stack.sync();
+    }, () => { if (!this.live.enabled) this.later(); });
+  }
+  /** Natural BD didn't answer (its helper may still be starting): a few more tries. */
+  later() {
+    if (this.again || (this.tries = (this.tries || 0) + 1) > 4) return;
+    this.again = setTimeout(() => { this.again = 0; this.channels(); this.natural(); }, 12000 * this.tries);
+  }
+  natural() {
+    this.nbd.forEach((n) => natural.browse(n.kind, { sort: 'updated_desc' }, 0, 20).then((r) => {
+      if (!r.items.length) return;
+      n.row.el.style.display = '';
+      n.row.set(r.items.map((it) => cardItem(this.nav, it)));
+      if (this.failed) { this.el.removeChild(this.failed.el); this.failed = null; if (this.active) this.stack.focus(); }
+      if (this.active) this.stack.sync();
+    }, () => { if (!n.row.enabled) this.later(); }));
+  }
   refresh() {
+    this.natural();
     if (this.failed) { this.el.removeChild(this.failed.el); this.failed = null; }
     const turn = limiter(9); // DHAKA-FLIX first, then CircleFTP as those finish
     this.rows.forEach((r) => { r.loading = true; r.failed = false; this.fill(r); });
@@ -140,7 +172,7 @@ export class HomeScreen {
       if (items.length) r.items = items;
       this.fill(r);
       this.buildHero();
-      if (!this.failed && this.rows.every((x) => x.failed && !x.items.length) && !this.cont.enabled) {
+      if (!this.failed && !this.nbd.some((n) => n.row.enabled) && this.rows.every((x) => x.failed && !x.items.length) && !this.cont.enabled) {
         this.failed = errorState("Couldn't reach the SAM Online servers.", () => { this.refresh(); this.stack.focus(); });
         this.el.appendChild(this.failed.el);
         if (this.active) this.failed.row.focus();
@@ -162,7 +194,7 @@ export class HomeScreen {
     this.hero.set(picks.slice(0, 8));
     if (this.active && (this.stack.y === 0) && !this.touched) this.stack.focus(0);
   }
-  show(first) { this.hidden = false; if (!first) { this.library(); this.stack.reveal(); } }
+  show(first) { this.hidden = false; if (!first) { this.library(); this.channels(); this.stack.reveal(); } }
   hide() { this.hidden = true; }
   focus() { this.active = true; if (this.failed) this.failed.row.focus(); else if (this.stack.canFocus) this.stack.focus(this.stack.zi); }
   blur() { this.active = false; this.stack.blur(); if (this.failed) this.failed.row.blur(); }
@@ -195,11 +227,13 @@ export class SearchScreen {
     this.stack = new Stack('results', 0.06);
     this.sugg = this.stack.add(new Row({ key: 's', cls: 'chips sugg', pad: 32 }));
     this.filters = this.stack.add(new Row({ key: 'f', cls: 'chips', pad: 32 }));
+    this.tv = this.stack.add(new Row({ key: 't', cls: 'chanrow', pad: 32 }));
+    this.tv.el.style.display = 'none';
     this.none = h('div', 'none');
     this.stack.content.appendChild(this.none);
     this.grid = this.stack.add(new Grid({
       key: 'g', cols: 4, w: 210, h: 400, gapX: 28, gapY: 24, left: 32, tail: 60,
-      render: (it) => posterCard(it, { caption: (year(it.title) ? year(it.title) + ' · ' : '') + (it.both ? '2 servers' : it.subtitle) }),
+      render: (it) => posterCard(it, { caption: (year(it.title) ? year(it.title) + ' · ' : '') + ((it.both ? 2 : 1) + (it.natural ? 1 : 0) > 1 ? (it.both ? 2 : 1) + (it.natural ? 1 : 0) + ' servers' : it.subtitle) }),
       ok: (it) => nav.open(it), play: (it) => nav.quickPlay(it),
     }));
     this.el = h('div', 'screen search', [left, this.hint, this.stack.el]);
@@ -226,7 +260,8 @@ export class SearchScreen {
     this.timer = setTimeout(() => this.run(), 220);
   }
   run() {
-    this.results = search.search(this.query);
+    this.results = this.local = search.search(this.query);
+    this.further();
     const sug = search.suggestions(this.query, this.results);
     this.sugg.set(sug.map((t) => {
       const at = t.toLowerCase().indexOf(this.query.toLowerCase().trim()), end = at < 0 ? t.length : at + this.query.trim().length;
@@ -234,12 +269,41 @@ export class SearchScreen {
     }), 0);
     this.sugg.el.style.display = sug.length ? '' : 'none';
     this.paintFilters(true);
-    const blank = !this.query.trim();
-    this.hint.textContent = blank ? 'Type with the keyboard to search' : this.results.length ? '' : search.state.building && !search.state.ready ? 'Still indexing… results will appear as titles are found' : 'No results for “' + this.query + '”';
+    this.paintState();
+  }
+  paintState() {
+    const blank = !this.query.trim(), some = this.results.length > 0 || this.tv.enabled;
+    this.hint.textContent = blank ? 'Type with the keyboard to search' : some ? '' : search.state.building && !search.state.ready ? 'Still indexing… results will appear as titles are found' : 'No results for “' + this.query + '”';
     this.hint.style.display = this.hint.textContent ? '' : 'none';
-    this.stack.el.style.visibility = this.results.length ? '' : 'hidden';
-    if (!this.results.length && this.side === 'results' && this.active) { this.stack.blur(); this.side = 'keys'; this.paintKey(); }
+    this.stack.el.style.visibility = some ? '' : 'hidden';
+    if (!some && this.side === 'results' && this.active) { this.stack.blur(); this.side = 'keys'; this.paintKey(); }
     if (this.side === 'results') this.stack.sync(); else { this.stack.zi = this.stack.first(); this.stack.y = 0; this.stack.content.style.transform = ''; this.stack.reveal(); }
+  }
+  /** Natural BD is asked over the network: its titles and channels join what is already shown. */
+  further() {
+    const q = this.query, words = q.trim();
+    clearTimeout(this.farT);
+    if (this.farQ === q && this.far) { this.results = mergeHits(this.local, this.far, words, { titleKey, displayTitle, normalize }); return; }
+    this.farQ = q; this.far = null;
+    if (words.length < 2) { this.tv.set([]); this.tv.el.style.display = 'none'; return; }
+    this.farT = setTimeout(() => {
+      const key = normalize(words).replace(/ /g, '');
+      allChannels().then((l) => {
+        if (this.query !== q) return;
+        const hits = l.channels.filter((c) => normalize(c.title).replace(/ /g, '').indexOf(key) >= 0).slice(0, 10);
+        this.tv.el.style.display = hits.length ? '' : 'none';
+        this.tv.set(hits.map((c) => { const go = () => this.nav.watch(c, c.group); return { el: channelCard(c).el, id: c.id, ok: go, play: go }; }));
+        this.paintState();
+      }, () => {});
+      natural.search(words).then((l) => {
+        if (this.query !== q) return;
+        this.far = l;
+        const at = this.grid.cur;
+        this.results = mergeHits(this.local, l, words, { titleKey, displayTitle, normalize });
+        this.paintFilters(!(this.side === 'results' && at > 0));
+        this.paintState();
+      }, () => {});
+    }, 350);
   }
   paintFilters(reset) {
     const names = ['All', 'Movies', 'TV Shows'], lists = [this.results, this.results.filter((i) => !i.isSeries), this.results.filter((i) => i.isSeries)];
@@ -278,7 +342,7 @@ export class SearchScreen {
       this.c--;
     } else if (k === 'right') {
       if (this.c < this.keys[this.r].length - 1) this.c++;
-      else if (this.results.length) {
+      else if (this.results.length || this.tv.enabled) {
         this.side = 'results';
         this.paintKey();
         // Straight to the posters; suggestions and filters are one press up.
@@ -394,6 +458,7 @@ export class FolderScreen {
       }
       this.el.textContent = '';
       this.kind = null;
+      if (e.plain) { const er = errorState(e.message, () => { this.err = null; this.wait(); this.load(); }); this.err = er.row; this.el.appendChild(er.el); if (this.active) this.err.focus(); return; }
       const who = mergedAt(folderUrl(it.url)) ? 'The servers' : serverName(it.url);
       const err = errorState(e.status === 404 ? 'This folder is no longer on ' + who + '.' : e.status || !(e instanceof HttpError) ? who + ': ' + (e.message || "couldn't open this folder") : who + (who === 'The servers' ? " aren't answering right now." : " isn't answering right now."), () => { this.err = null; this.wait(); this.load(); });
       this.err = err.row;
@@ -450,6 +515,7 @@ export class FolderScreen {
     [bg.el, this.stack.el].forEach((e) => this.el.appendChild(e));
     this.season = -1;
     this.setTitle(c);
+    this.lookFurther();
     catalog.related(this.url).then((l) => {
       if (this.dead || !l.length) return;
       this.related.el.style.display = '';
@@ -496,6 +562,11 @@ export class FolderScreen {
     });
     a.id = 'play'; b.id = 'list';
     this.buttons.set([a, b]);
+  }
+  /** On Natural BD as well? Then it is one more copy to choose. */
+  lookFurther() {
+    const s = sourceFor(this.url), here = this.url;
+    natural.find(this.item.title, !!(s && s.isSeries)).then((there) => { if (there && !this.dead && this.url === here && this.kind === 'title') { this.paintCopies(); if (this.active) this.stack.sync(); } });
   }
   /** Addresses of all copies of this title (both servers, all qualities). */
   urls() { return catalog.versionsOf(this.url, this.item.title).map((v) => v.url); }
@@ -599,10 +670,11 @@ export class SettingsScreen {
       toggle('heroAutoRotate', 'Rotate the home hero', 'Auto-advance the featured titles'),
       { title: 'Subtitles account (OpenSubtitles)', sub: !online.isConfigured() ? 'Online subtitles are not available in this build' : s.osUser ? 'Logged in as ' + s.osUser : 'Not logged in: 5 online subtitle downloads a day. Log in for 20.', go: () => { if (online.isConfigured()) this.account(); } },
       { title: 'Subtitle explanation (Gemini)', sub: s.geminiKey ? 'Key saved. While a video plays: Subtitles, then Explain in Bangla or English' : 'Shows what difficult lines mean as a second subtitle. Press OK to add your Gemini API key', go: () => keyDialog(null, () => this.paint()) },
+      { title: 'Natural BD account', sub: this.who || 'Asking the site', go: () => this.naturalAccount() },
       { title: 'Rebuild search index', sub: ix.building ? 'Indexing… ' + ix.count + ' titles' : ix.count + ' titles · last built ' + built, go: () => { search.rebuild(); toast('Rebuilding the search index in the background'); } },
       { title: 'Refresh library & posters', sub: 'Clears saved listings and posters (' + store.posterCount() + ' posters saved)', go: () => { scraper.clearListings(); store.clearPosters(); clearPosterMemory(); toast('Caches cleared'); } },
       { title: u && u.newer ? 'Version ' + u.newer + ' is available' : 'App update', sub: u && u.newer ? 'Version ' + version + ' installed · install the new one from your computer or phone, the same way as before' : 'Version ' + version + ' · ' + (!u ? 'press OK to check for a new version' : u.checking ? 'checking…' : u.error ? "couldn't check, is the internet working?" : 'up to date'), go: () => this.check() },
-      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : '') + (lastError.seek ? '\nForwarding: ' + lastError.seek : ''), [{ label: 'Close', icon: 'close' }]) },
+      { title: 'About this TV', sub: deviceInfo() + (lastError.text ? ' · last player error: ' + lastError.text : ''), go: () => messageDialog('About this TV', deviceInfo() + '\n' + (lastError.text ? 'Last player error: ' + lastError.text : 'No player errors since the app opened.') + (problem.text ? '\n' + problem.text : '') + (lastError.subs ? '\nSubtitles: ' + lastError.subs : '') + (lastError.seek ? '\nForwarding: ' + lastError.seek : ''), [{ label: 'Close', icon: 'close' }]) },
     ]);
   }
   async check() {
@@ -610,6 +682,16 @@ export class SettingsScreen {
     this.paint();
     try { this.update = { newer: await checkUpdate() }; } catch (e) { this.update = { error: true }; }
     this.paint();
+  }
+  async askNatural() {
+    try { const a = this.nbd = await natural.account(); this.who = a ? 'Signed in as ' + a.name + '. Press OK to sign out' : 'Its videos and channels need an account of the site. Press OK to sign in with your phone'; } catch (e) { this.nbd = undefined; this.who = e.message + (problem.text ? ' (' + problem.text + ')' : ''); }
+    this.paint();
+  }
+  naturalAccount() {
+    const again = () => { this.who = 'Asking the site'; this.askNatural(); };
+    if (this.nbd === undefined) { again(); return; }
+    if (!this.nbd) { signIn(again); return; }
+    messageDialog('Sign out of Natural BD?', 'Its videos and channels will ask for a new sign-in on this TV.', [{ label: 'Stay signed in', icon: 'check', primary: true }, { label: 'Sign out', icon: 'close', ok: () => natural.signOut().then(again, (e) => toast(e.message, 5000)) }]);
   }
   account() {
     const user = store.settings.osUser;
@@ -633,7 +715,7 @@ export class SettingsScreen {
       return list;
     });
   }
-  show() { search.onState(() => { clearTimeout(this.t); this.t = setTimeout(() => this.paint(), 400); }); this.paint(); this.stack.reveal(); }
+  show() { this.askNatural(); search.onState(() => { clearTimeout(this.t); this.t = setTimeout(() => this.paint(), 400); }); this.paint(); this.stack.reveal(); }
   hide() { clearTimeout(this.t); search.onState(() => {}); }
   focus() { this.stack.focus(0); }
   blur() { this.stack.blur(); }

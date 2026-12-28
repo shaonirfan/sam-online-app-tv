@@ -7,6 +7,7 @@
  */
 import { NATURAL, isLive, isNatural, titleFolder } from './servers.js';
 import { decode, folderUrl, pad2, titleKey } from './names.js';
+import { getText } from './http.js';
 import { setVirtual } from './scraper.js';
 import { addCopy } from './versions.js';
 
@@ -170,6 +171,14 @@ export const realUrls = (urls) => Promise.all(urls.map(async (u, k) => {
 }).map((p, k) => (k ? p.catch(() => null) : p)));
 /** The real link of any address; ordinary ones stay as they are. */
 export const realUrl = async (url) => (isNatural(url) ? (await streams(url))[0].url : url);
+
+/** A text file of the site (a subtitle). */
+export async function siteText(url) {
+  if (url.indexOf(site.base + '/') !== 0) return getText(url, 12000);
+  const r = await call({ path: url.slice(site.base.length) });
+  if (r.status !== 200) throw new Error('HTTP ' + r.status);
+  return r.data;
+}
 
 // ---------------------------------------------------------------- the account
 /** {name} when signed in, null when not. */
